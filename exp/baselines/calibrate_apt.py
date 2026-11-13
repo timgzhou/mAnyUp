@@ -1,6 +1,8 @@
 """APT's per-dataset calibration -> results/<task>/apt.json: the RGB stretch (2-98 percentiles per
 band over the training images, the counterpart of an 8-bit image) and each scale's entropy
-threshold, the quantile of the training entropies that keeps that share of the coarse patches.
+threshold, the quantile of the training entropies that keeps that share of the coarse patches
+(tau), and the same for the Laplacian scorer (tau_laplacian). An existing file's stretch is kept,
+so re-running only refits the thresholds.
 
     python -u -m exp.baselines.calibrate_apt --task pastis [--batches 200]
 """
@@ -15,12 +17,12 @@ from pathlib import Path  # noqa: E402
 import torch  # noqa: E402
 
 from exp.common.tasks import TASKS  # noqa: E402
-from manyup.mistr.baselines.apt import grayscale, patch_entropy  # noqa: E402
+from manyup.mistr.baselines.apt import SCORERS, grayscale  # noqa: E402
 from manyup.mistr.baselines.base import rgb_frames  # noqa: E402
 from manyup.mistr.data_cpu import loader  # noqa: E402
 
 PATCHES = (16, 14, 12, 10, 8, 6)
-KEEPS = (0.25, 0.5, 0.75, 0.9)
+KEEPS = (0.1, 0.25, 0.5, 0.75, 0.9)
 N_MAX = 2_000_000
 
 
@@ -50,21 +52,30 @@ def main():
     dl = loader(task, "train", 32, a.num_workers, True)
     n = min(a.batches, len(dl))
     each = N_MAX // n                   # samples per batch: a batch is far too big to keep
-    x = torch.cat([sample(frames(b, "months", 16, task).permute(1, 0, 2, 3).flatten(1).T, each)
-                   for b in islice(dl, n)]).T
-    lo, hi = torch.quantile(x, 0.02, dim=1), torch.quantile(x, 0.98, dim=1)
-    ents = {(tokens, p): [] for tokens in ("months", "seasons") for p in PATCHES}
-    for b in islice(dl, n):
-        for (tokens, p), e in ents.items():
-            e.append(sample(patch_entropy(grayscale(frames(b, tokens, p, task), lo, hi), p).flatten(),
-                            each))
-    out = {"lo": lo.tolist(), "hi": hi.tolist(), "tau": {}}
-    for (tokens, p), e in ents.items():
-        ent = torch.cat(e)
-        out["tau"][f"{tokens}_ps{p}"] = {f"{k:g}": round(torch.quantile(ent, k).item(), 4)
-                                         for k in KEEPS}
-        print(tokens, p, out["tau"][f"{tokens}_ps{p}"], flush=True)
     path = Path(f"results/{a.task}/apt.json")
+    torch.manual_seed(0)
+    if path.exists():                   # the stretch the earlier runs used
+        old = json.loads(path.read_text())
+        lo, hi = torch.tensor(old["lo"]), torch.tensor(old["hi"])
+    else:
+        x = torch.cat([sample(frames(b, "months", 16, task).permute(1, 0, 2, 3).flatten(1).T, each)
+                       for b in islice(dl, n)]).T
+        lo, hi = torch.quantile(x, 0.02, dim=1), torch.quantile(x, 0.98, dim=1)
+    vals = {(sc, tokens, p): [] for sc in SCORERS for tokens in ("months", "seasons")
+            for p in PATCHES}
+    for b in islice(dl, n):
+        for tokens in ("months", "seasons"):
+            for p in PATCHES:
+                g = grayscale(frames(b, tokens, p, task), lo, hi)
+                for sc, f in SCORERS.items():
+                    vals[(sc, tokens, p)].append(sample(f(g, p).flatten(), each))
+    out = {"lo": lo.tolist(), "hi": hi.tolist()}
+    for (sc, tokens, p), v in vals.items():
+        key = "tau" if sc == "entropy" else f"tau_{sc}"
+        v = torch.cat(v).float()
+        out.setdefault(key, {})[f"{tokens}_ps{p}"] = {
+            f"{k:g}": round(torch.quantile(v, k).item(), 6) for k in KEEPS}
+        print(sc, tokens, p, out[key][f"{tokens}_ps{p}"], flush=True)
     path.write_text(json.dumps(out, indent=1))
     print(f"wrote {path}")
 

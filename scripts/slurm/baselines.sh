@@ -5,13 +5,18 @@
 #   calib      exp.baselines.calibrate_apt (APT's stretch + thresholds), first
 #   upsample   linear probe on a fixed model's upsampled tokens, per lr: bilinear, AnyUp
 #   pred       the fixed model's prediction upsampled, training-free: bilinear, Upsample Anything
-#   anyup_ft   AnyUp, the backbone fine-tuned through it (warm lr x 0.1)
+#   anyup_lr   AnyUp fine-tuned, the lr sweep (S$SWEEP_P only; FT_LRS)
+#   anyup_ft   AnyUp, the backbone fine-tuned through it (warm lr x 0.1), every P at ANYUP_LR
 #   upa        Upsample Anything, test-time: bilinear's best head, kernels fit per test frame;
 #              waits on this call's bilinear runs (ARMS=upa alone: on none)
 #   upa_pred   pred's Upsample Anything through the same sharded eval, test only: needs a
 #              finished bilinear run; for the tasks where one pass over val + test overruns 3 h
 #   tldr       vid-TLDR on the fixed monthly models, evaluation only, one sequence over the months
-#   apt        APT at the MiSTR pairs, keep share of coarse patches, warm from the fixed model
+#   tldr_lr    vid-TLDR fine-tuned with merging (our extension), the lr sweep (S$SWEEP_P, mid r)
+#   tldr_ft    vid-TLDR fine-tuned with merging, every P and schedule at TLDR_LR
+#   apt_lr     APT, the lr sweep (S$SWEEP_P seasons, keep .5, entropy)
+#   apt        APT at the MiSTR pairs, keep share of coarse patches x scorer (entropy, laplacian),
+#              warm from the fixed model, at APT_LR
 # Every arm starts from the round-1 fixed models (scripts/slurm/main_result.sh KIND=fixed:
 # checkpoints/fixed_<task>_S<P>T<sea|mon>_ep*_seed<s>_*.pt, coarse head, no months prior); a
 # missing one stops the launch. lr: LRS for the linear probes, FT_LRS for AnyUp fine-tuned and
@@ -62,7 +67,8 @@ fixed() {  # fixed <task> <months|seasons> <patch> <seed> -> the round-1 fixed c
 # the baselines keep the fixed models' recipe (coarse head, no prior, no type embedding); one
 # token sequence, so joint attention
 BASE=(model.attention=joint)
-ARMS=${ARMS:-calib upsample anyup_ft tldr apt}
+ARMS=${ARMS:-calib upsample anyup_lr tldr tldr_lr apt_lr}
+SWEEP_P=${SWEEP_P:-12}
 for T in ${TASKS:-pastis biomassters}; do
   case $T in
     pastis)      E=50; LINKS=2; DPS="16 14 12 10 8";   SHARDS=1 ;;
@@ -84,11 +90,18 @@ for T in ${TASKS:-pastis biomassters}; do
           if [ $U = bilinear ]; then bil="$bil:$id"; fi
         done; done; done
       fi
-      if [[ " $ARMS " == *" anyup_ft "* ]]; then for LR in ${FT_LRS:-3e-3 1e-3 3e-4}; do
-        chain "anyft_${T}_p${P}_lr${LR}_s$SEED" ${FT_LINKS:-$LINKS} "" "${C[@]}" model.coarse_patch=$P \
-          train.init_from=$(fixed $T seasons $P $SEED) train.seed=$SEED train.batch_size=8 train.lr=$LR \
-          baseline.method=upsample baseline.tokens=seasons baseline.upsampler=anyup >/dev/null
-      done; fi
+      # fine-tuned methods, sweep once: *_lr arms train the method's S$SWEEP_P configuration at
+      # every FT_LRS; the main arm trains every configuration at the best one (exp.baselines.best_lr)
+      for arm in anyup_lr anyup_ft; do
+        [[ " $ARMS " == *" $arm "* ]] || continue
+        if [ $arm = anyup_lr ]; then [ "$P" = "$SWEEP_P" ] || continue; LRL=${FT_LRS:-3e-3 1e-3 3e-4}
+        else LRL=${ANYUP_LR:?ARMS anyup_ft: set ANYUP_LR (exp.baselines.best_lr)}; fi
+        for LR in $LRL; do
+          chain "anyft_${T}_p${P}_lr${LR}_s$SEED" ${FT_LINKS:-$LINKS} "" "${C[@]}" model.coarse_patch=$P \
+            train.init_from=$(fixed $T seasons $P $SEED) train.seed=$SEED train.batch_size=8 train.lr=$LR \
+            baseline.method=upsample baseline.tokens=seasons baseline.upsampler=anyup >/dev/null
+        done
+      done
       if [[ " $ARMS " == *" pred "* ]]; then for U in ${PRED_UPSAMPLERS:-bilinear upa}; do
         chain "pred_${T}_${U}_p${P}_s$SEED" 1 "" task=$T ${BASE[*]} model.coarse_patch=$P \
           train.init_from=$(fixed $T seasons $P $SEED) train.seed=$SEED train.epochs=0 \
@@ -107,23 +120,40 @@ for T in ${TASKS:-pastis biomassters}; do
         sub "bl_${arm}_${T}_p${P}_merge" "afterok$ids" exp.baselines.eval_upa --task $T --patch $P \
             --seed $SEED --space $SPACE --merge $SHARDS >/dev/null
       done
-      if [[ " $ARMS " == *" tldr "* ]]; then
-        # upstream's schedules as shares of its 2352 tokens (b16 MSVD, MSRVTT), lighter and heavier
-        for R in ${RS:-0.1 0.19,0.1,0.085 0.25,0.085,0.043 0.4,0.1 0.5,0.25,0.125}; do
+      # upstream's schedules as shares of its 2352 tokens (b16 MSVD, MSRVTT, ANet one layer,
+      # DiDeMo four layers), lighter and heavier
+      RSL=${RS:-0.1 0.21 0.19,0.1,0.085 0.25,0.085,0.043 0.1,0.065,0.065,0.065 0.4,0.1}
+      if [[ " $ARMS " == *" tldr "* ]]; then     # training-free (upstream's protocol)
+        for R in $RSL; do
           chain "tldr_${T}_p${P}_r${R}_s$SEED" 1 "" task=$T ${BASE[*]} model.coarse_patch=$P \
             train.init_from=$(fixed $T months $P $SEED) train.seed=$SEED train.epochs=0 \
             train.freeze_model=1 train.batch_size=8 baseline.method=tldr baseline.tokens=months baseline.r=$R >/dev/null
         done
       fi
-      if [[ " $ARMS " == *" apt "* ]] && [ "$P" != 8 ]; then
-        for F in ${FAMS_APT:-seasons months}; do for K in ${KEEPS:-0.25 0.5 0.75 0.9}; do
-        for LR in ${FT_LRS:-3e-3 1e-3 3e-4}; do
-          chain "apt_${T}_${F}_p${P}_k${K}_lr${LR}_s$SEED" $LINKS "$dep" "${C[@]}" model.coarse_patch=$P \
+      for arm in tldr_lr tldr_ft; do              # fine-tuned with merging (our extension)
+        [[ " $ARMS " == *" $arm "* ]] || continue
+        if [ $arm = tldr_lr ]; then [ "$P" = "$SWEEP_P" ] || continue; LRL=${FT_LRS:-3e-3 1e-3 3e-4}
+          RL=0.25,0.085,0.043
+        else LRL=${TLDR_LR:?ARMS tldr_ft: set TLDR_LR (exp.baselines.best_lr)}; RL=$RSL; fi
+        for LR in $LRL; do for R in $RL; do
+          chain "tldrft_${T}_p${P}_r${R}_lr${LR}_s$SEED" $LINKS "" "${C[@]}" model.coarse_patch=$P \
+            train.init_from=$(fixed $T months $P $SEED) train.seed=$SEED train.batch_size=8 train.lr=$LR \
+            baseline.method=tldr baseline.tokens=months baseline.r=$R >/dev/null
+        done; done
+      done
+      for arm in apt_lr apt; do
+        [[ " $ARMS " == *" $arm "* ]] && [ "$P" != 8 ] || continue
+        if [ $arm = apt_lr ]; then [ "$P" = "$SWEEP_P" ] || continue
+          LRL=${FT_LRS:-3e-3 1e-3 3e-4}; FL=seasons; KL=0.5; SL=entropy
+        else LRL=${APT_LR:?ARMS apt: set APT_LR (exp.baselines.best_lr)}; FL=${FAMS_APT:-seasons months}
+          KL=${KEEPS:-0.25 0.5 0.75}; SL=${SCORERS:-entropy laplacian}; fi
+        for LR in $LRL; do for F in $FL; do for K in $KL; do for SC in $SL; do
+          chain "apt_${T}_${F}_p${P}_k${K}_${SC}_lr${LR}_s$SEED" $LINKS "$dep" "${C[@]}" model.coarse_patch=$P \
             model.window_px=$((P / 2)) train.init_from=$(fixed $T $F $P $SEED) train.seed=$SEED \
             train.batch_size=8 train.lr=$LR train.compute_split=test train.compute_batches=16 \
-            baseline.method=apt baseline.tokens=$F baseline.keep=$K >/dev/null
-        done; done; done
-      fi
+            baseline.method=apt baseline.tokens=$F baseline.keep=$K baseline.scorer=$SC >/dev/null
+        done; done; done; done
+      done
     done
   done
 done

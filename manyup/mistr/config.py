@@ -72,6 +72,7 @@ class BaselineConfig:
     #                             on the token grid; bilinear, upa; training-free)
     r: str = "0.25,0.085,0.043"     # tldr: tokens merged per block, shares of the input tokens
     keep: float = 0.5           # apt: share of coarse cells kept coarse (results/<task>/apt.json)
+    scorer: str = "entropy"     # apt: entropy | laplacian (upstream's two patch scorers)
 
 
 @dataclass
@@ -137,7 +138,9 @@ class RunConfig:
             tag = (f"{b.method}_{self.task}_S{m.coarse_patch}T{b.tokens[:3]}"
                    + {"upsample": f"-{b.upsampler}" + ("-pred" if b.space == "predictions" else "")
                       + ("-lp" if t.head_only else ""),
-                      "tldr": f"-r{b.r}", "apt": f"-w{m.window_px}-keep{b.keep:g}"}[b.method])
+                      "tldr": f"-r{b.r}" + ("-ft" if t.epochs else ""),
+                      "apt": f"-w{m.window_px}-keep{b.keep:g}"
+                             + ("" if b.scorer == "entropy" else f"-{b.scorer}")}[b.method])
         else:
             tag = (f"mistr_{self.task}_{coarse}+S{self.fine_patch}Tmon"
                    + (f"-w{m.window_px}" if m.fine_patch else "")
@@ -183,8 +186,13 @@ class RunConfig:
                 raise ValueError("baseline: train.init_from, the fixed-resolution model it starts from")
             if t.compute_split not in ("val", "test"):
                 raise ValueError(f"train.compute_split {t.compute_split!r}: val | test")
-            if (b.method == "tldr" or b.space == "predictions") and (t.epochs or not t.freeze_model):
+            if b.space == "predictions" and (t.epochs or not t.freeze_model):
                 raise ValueError("training-free baseline: train.epochs=0 train.freeze_model=1")
+            if b.method == "tldr" and bool(t.epochs) == t.freeze_model:
+                raise ValueError("vid-TLDR: training-free (train.epochs=0 train.freeze_model=1) "
+                                 "or fine-tuned with merging (epochs > 0, not frozen)")
+            if b.scorer not in ("entropy", "laplacian"):
+                raise ValueError(f"baseline.scorer {b.scorer!r}: entropy | laplacian")
             if b.method == "apt" and 2 * m.window_px != m.coarse_patch:
                 raise ValueError("baseline apt: model.window_px = model.coarse_patch / 2")
             return

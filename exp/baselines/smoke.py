@@ -28,6 +28,8 @@ ARMS = {
     "tldr_mon": "baseline.method=tldr baseline.tokens=months train.epochs=0 train.freeze_model=1",
     "apt_sea": "baseline.method=apt baseline.tokens=seasons baseline.keep=0.5",
     "apt_mon": "baseline.method=apt baseline.tokens=months baseline.keep=0.5",
+    "apt_lap_sea": "baseline.method=apt baseline.tokens=seasons baseline.keep=0.5 baseline.scorer=laplacian",
+    "tldr_ft_mon": "baseline.method=tldr baseline.tokens=months",
 }
 
 

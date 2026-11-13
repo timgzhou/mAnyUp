@@ -2,11 +2,13 @@
 series: each month (or season composite) gets its own two-scale partition, and all its tokens
 join one sequence per sample.
 
-    entropy    upstream's: Shannon entropy (bits) of a coarse patch's grayscale in 512 bins of
-               [0, 255]; bands stretched to [0, 255] by fixed per-dataset percentiles, the
-               counterpart of an 8-bit image, so a flat tile stays flat (results/<task>/apt.json)
-    partition  entropy < tau: one coarse token, else its 4 fine tokens. tau per coarse patch, the
-               baseline.keep quantile of the training entropies (upstream hand-tunes one tau per
+    score      baseline.scorer: entropy, upstream's default: Shannon entropy (bits) of a coarse
+               patch's grayscale in 512 bins of [0, 255]; or laplacian, upstream's other option:
+               the mean |Laplacian| of the grayscale. Bands stretched to [0, 255] by fixed
+               per-dataset percentiles, the counterpart of an 8-bit image, so a flat tile stays
+               flat (results/<task>/apt.json)
+    partition  score < tau: one coarse token, else its 4 fine tokens. tau per coarse patch, the
+               baseline.keep quantile of the training scores (upstream hand-tunes one tau per
                model; ImageNet's 5.5 bits means nothing on 64 px reflectances)
     coarse     the patch resized and embedded (OlmoEarth's FlexiViT at the coarse patch), plus a
                zero-init map of its fine sub-patch embeddings, 2 x 2 conv-pooled (upstream's
@@ -54,6 +56,21 @@ def patch_entropy(gray: torch.Tensor, patch: int) -> torch.Tensor:
     return -torch.xlogy(p, p).sum(-1) / torch.log(torch.tensor(2.0))
 
 
+LAPLACIAN = torch.tensor([[1.0, 1.0, 1.0], [1.0, -8.0, 1.0], [1.0, 1.0, 1.0]])
+
+
+def patch_laplacian(gray: torch.Tensor, patch: int) -> torch.Tensor:
+    """(N, H, W) in [0, 255] -> (N, H / patch, W / patch): upstream's other scorer
+    (compute_patch_laplacian_batched, aggregate mean): |8-connected Laplacian| of the grayscale in
+    [0, 1], reflect-padded, averaged over each patch."""
+    x = F.pad((gray / 255)[:, None], (1, 1, 1, 1), mode="reflect")
+    lap = F.conv2d(x, LAPLACIAN.to(gray.device, gray.dtype).view(1, 1, 3, 3)).abs()
+    return F.avg_pool2d(lap, patch)[:, 0]
+
+
+SCORERS = {"entropy": patch_entropy, "laplacian": patch_laplacian}
+
+
 def calibration(task_name: str) -> dict:
     return json.loads(Path(f"results/{task_name}/apt.json").read_text())
 
@@ -69,8 +86,10 @@ class AptSelector:
         self.lo, self.hi = torch.tensor(c["lo"]), torch.tensor(c["hi"])
         key = f"{'months' if self.months else 'seasons'}_ps{self.patch}"
         keep = cfg.baseline.keep            # (1, 0: every patch coarse, fine)
+        self.score = SCORERS[cfg.baseline.scorer]
+        taus = c["tau"] if cfg.baseline.scorer == "entropy" else c[f"tau_{cfg.baseline.scorer}"]
         self.tau = (float("inf") if keep >= 1 else float("-inf") if keep <= 0
-                    else c["tau"][key][f"{keep:g}"])
+                    else taus[key][f"{keep:g}"])
         self.frame_lo = model.lo
 
     def modules(self) -> list:
@@ -82,7 +101,7 @@ class AptSelector:
         rgb = rgb_frames(self.task, s, self.patch)                       # (B, T, 3, P, P)
         B, T, _, P, _ = rgb.shape
         h = grayscale(rgb.flatten(0, 1), self.lo, self.hi)
-        ent = patch_entropy(h, self.patch).view(B, T, P // self.patch, P // self.patch)
+        ent = self.score(h, self.patch).view(B, T, P // self.patch, P // self.patch)
         coarse = (ent < self.tau) & valid[:, :, None, None]
         fine = (ent >= self.tau) & valid[:, :, None, None]
         fine = fine.repeat_interleave(2, 2).repeat_interleave(2, 3)
