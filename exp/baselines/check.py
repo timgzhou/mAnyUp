@@ -17,7 +17,7 @@ import torch  # noqa: E402
 
 from exp.common.tasks import TASKS  # noqa: E402
 from exp.mistr.train import measure_compute, step  # noqa: E402
-from manyup.mistr import MixedResModel, load_legacy  # noqa: E402
+from manyup.mistr import MiSTR, load_legacy  # noqa: E402
 from manyup.mistr.baselines import build_model, build_selector_for  # noqa: E402
 from manyup.mistr.baselines.apt import patch_entropy  # noqa: E402
 from manyup.mistr.baselines.vid_tldr import merging  # noqa: E402
@@ -95,11 +95,11 @@ def model_of(task, over):
 
 
 def fixed_logits(task, patch, ckpt, batch):
-    m = MixedResModel(task, ModelConfig(lr_patch=patch)).cuda().eval()
+    m = MiSTR(task, ModelConfig(lr_patch=patch)).cuda().eval()
     load_legacy(m, ckpt)
     B, T = batch.present.shape
     slots = torch.arange(T).expand(B, T).contiguous()
-    return m.uniform(batch.ms, batch.ms, slots, batch.present).logits
+    return m.uniform(batch.ms, batch.ms, slots, batch.present).prediction
 
 
 @torch.no_grad()

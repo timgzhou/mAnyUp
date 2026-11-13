@@ -86,20 +86,20 @@ def sincos_2d(py: torch.Tensor, px: torch.Tensor, dim: int) -> torch.Tensor:
 
 
 ATTN = ("joint", "cross", "cross_hr")
-MAX_SEQS = 32768            # sequences per FlashAttention varlen call (see MixedResOE.blocks)
+MAX_SEQS = 32768            # sequences per FlashAttention varlen call (see OneWayEncoder.blocks)
 
 
-class MixedResOE(nn.Module):
+class OneWayEncoder(nn.Module):
     def __init__(self, encoder: nn.Module, inject_layer: int = 0, pos: str = "center",
                  lr_ps: int = 16, attn: str = "joint"):
         super().__init__()
         if inject_layer != 0 or pos != "center":
-            raise ValueError("MixedResOE: inject_layer 0, pos center (the rest is archived, git "
+            raise ValueError("OneWayEncoder: inject_layer 0, pos center (the rest is archived, git "
                              "tag pre-mistr-cleanup)")
         if attn not in ATTN:
             raise ValueError(f"attn {attn!r} not in {ATTN}")
         if not encoder.blocks[0].attn.use_flash_attn:
-            raise ValueError("MixedResOE packs sequences for varlen FlashAttention")
+            raise ValueError("OneWayEncoder packs sequences for varlen FlashAttention")
         self.attn = attn
         self.encoder, self.L = encoder, 0
         self.hr_type = nn.Parameter(torch.zeros(encoder.embedding_size))

@@ -19,7 +19,7 @@ from exp.mistr.train import evaluate, oracle_selector, set_attn, step
 from manyup.mistr.baselines import build_model, build_selector_for
 from manyup.mistr.config import RunConfig, apply_overrides, from_dict
 from manyup.mistr.data_cpu import Batch, loader
-from manyup.mistr.selection import Context
+from manyup.mistr.selection import CoarsePass
 
 
 def to_gpu(x):
@@ -146,7 +146,7 @@ def main():
     with torch.no_grad():      # the global threshold from a few batches (no trained EMA yet)
         st = getattr(selector, "state", None)
         if st is not None and not a.init:
-            u = torch.cat([selector.threshold_values(Context.from_batch(model, b)).float()
+            u = torch.cat([selector.threshold_values(CoarsePass.from_batch(model, b)).float()
                            for b in gb[:8]])
             st.tab_s.copy_(torch.quantile(u[:4_000_000], torch.linspace(0, 1, st.LEVELS,
                                                                        device=u.device)))

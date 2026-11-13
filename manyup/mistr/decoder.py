@@ -9,7 +9,7 @@ from torch import nn
 LR_PS, LOOKUP_PS = 16, 4
 
 
-class NativeSetReadout(nn.Module):
+class AttentionPoolDecoder(nn.Module):
     """--readout native_set: native_attn_logits as a per-cell SET, so any number of crops of
     any kind (month composites, single dates, several per cell) fit without a month grid --
     the date level's readout with overlapping tokens only.
@@ -52,7 +52,7 @@ class NativeSetReadout(nn.Module):
         # same rule the crops follow.
         self.base_px = base_px or lr_px
         # out_px: season tokens that do not divide the tile (ps12 on 64 px) were embedded from
-        # the tile padded to whole tokens (MixedResOE.embed); the map is cropped back, centred
+        # the tile padded to whole tokens (OneWayEncoder.embed); the map is cropped back, centred
         self.out_px = out_px
         self.no_base = False            # --no_seasons: the season tokens are not candidates
         self.season_drop = 0.0          # --season_drop p: training drops each (sample, season)

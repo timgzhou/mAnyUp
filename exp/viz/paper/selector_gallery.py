@@ -42,7 +42,7 @@ from exp.viz.paper.method_scan import RUNS, build  # noqa: E402
 from exp.viz.paper.selector_figure import LR, SEL, VOID, FIXED, BROKEN, stripes  # noqa: E402
 from manyup.data.temporal import All  # noqa: E402
 from manyup.mistr.data_cpu import Collate, Paired  # noqa: E402
-from manyup.mistr.selection import Context, season_maps, spatial_uncertainty  # noqa: E402
+from manyup.mistr.selection import CoarsePass, season_maps, spatial_uncertainty  # noqa: E402
 
 OUT = pathlib.Path("figures/selector_gallery")
 MON = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -83,11 +83,11 @@ def target_map(task, batch):
 def passes(model, selector, task, batch, cp):
     """Both passes of a batch and everything the ranking and the figure read, per sample."""
     cls = TASKS[task].kind == "classification"
-    ctx = Context.from_batch(model, batch)
+    ctx = CoarsePass.from_batch(model, batch)
     sel = selector(ctx)
     plan = sel.plan[0]
     out = model(batch.ms, batch.ss, batch.season, batch.present, sel.plan, None, None,
-                ctx.seasons, ctx.lr_enc)
+                ctx.coarse_tokens, ctx.coarse_cache)
     out0 = ctx.out0
     tgt = target_map(task, batch)
     B, NS = ctx.B, ctx.NS
@@ -98,9 +98,9 @@ def passes(model, selector, task, batch, cp):
         if cls:
             return F.cross_entropy(logits.float(), t0, reduction="none")
         return (logits.float()[:, 0] - t0).abs()
-    e0, e1 = err(out0.logits), err(out.logits)
+    e0, e1 = err(out0.prediction), err(out.prediction)
     with torch.autocast("cuda", dtype=torch.bfloat16):
-        sm = season_maps(model, out0.lr_F).float()                              # (B NS, C, H, W)
+        sm = season_maps(model, out0.coarse_features).float()                              # (B NS, C, H, W)
     tr = t0.repeat_interleave(NS, 0)                    # each season token's own map vs the label
     es = (F.cross_entropy(sm, tr, reduction="none") if cls else (sm[:, 0] - tr).abs())
     es = es.view(B, NS, *tgt.shape[1:])
@@ -119,8 +119,8 @@ def passes(model, selector, task, batch, cp):
         okb = ok[b]
         n_ok = int(okb.sum())
         if cls:
-            r0 = (out0.logits[b].argmax(0) == tgt[b]) & okb
-            r1 = (out.logits[b].argmax(0) == tgt[b]) & okb
+            r0 = (out0.prediction[b].argmax(0) == tgt[b]) & okb
+            r1 = (out.prediction[b].argmax(0) == tgt[b]) & okb
             better, worse = r1 & ~r0, r0 & ~r1
             gain = float((r1.sum() - r0.sum()) / max(n_ok, 1))
         else:
@@ -151,7 +151,7 @@ def passes(model, selector, task, batch, cp):
             better=int(better.sum()), worse=int(worse.sum()),
             nodata=bool((s2 < -100).any()), used=(months[b] > 0).cpu(),
             # what the figure draws
-            target=tgt[b].cpu(), pred0=out0.logits[b].float().cpu(), pred1=out.logits[b].float().cpu(),
+            target=tgt[b].cpu(), pred0=out0.prediction[b].float().cpu(), pred1=out.prediction[b].float().cpu(),
             e0=torch.where(okb, e0[b], torch.nan).cpu(), u=u[b].float().cpu(),
             win_s=win_s[b].masked_fill(labw[b][None] < 0.25, float("nan")).cpu(),
             chosen=chosen.cpu(), better_map=better.cpu(), worse_map=worse.cpu(), ok=okb.cpu(),

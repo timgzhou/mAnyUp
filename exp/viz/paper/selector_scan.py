@@ -31,7 +31,7 @@ from scipy.stats import spearmanr  # noqa: E402
 from exp.common.tasks import TASKS  # noqa: E402
 from exp.viz.paper.method_scan import RUNS, build, clean  # noqa: E402
 from manyup.mistr.data_cpu import loader  # noqa: E402
-from manyup.mistr.selection import Context, season_maps, spatial_uncertainty  # noqa: E402
+from manyup.mistr.selection import CoarsePass, season_maps, spatial_uncertainty  # noqa: E402
 
 OUT = Path("figures/paper/selector")
 SEASONS = ("Oct-Dec", "Jan-Mar", "Apr-Jun", "Jul-Sep")
@@ -41,23 +41,23 @@ GROWING, WINTER = (2, 3), (0, 1)
 @torch.no_grad()
 def tile_stats(model, selector, batch, cp):
     """-> per-sample dicts of the statistics the ranking uses (and the maps the sheet draws)."""
-    ctx = Context.from_batch(model, batch)
+    ctx = CoarsePass.from_batch(model, batch)
     sel = selector(ctx)
     plan = sel.plan[0]
     out0 = ctx.out0
     tgt = batch.target.cuda().long()
     B, NS = ctx.B, ctx.NS
     ok = tgt >= 0
-    pooled = out0.logits.float()
+    pooled = out0.prediction.float()
     loss = F.cross_entropy(pooled, tgt.clamp(min=0), reduction="none") * ok
     ent = spatial_uncertainty(ctx)
     with torch.autocast("cuda", dtype=torch.bfloat16):
-        sm = season_maps(model, out0.lr_F)
+        sm = season_maps(model, out0.coarse_features)
     sm = sm.float().view(B, NS, *sm.shape[1:])                                  # (B, NS, C, H, W)
     pred_s = sm.argmax(2)                                                       # (B, NS, H, W)
     months = (F.one_hot(ctx.season.clamp(min=0), NS).float()
               * ctx.valid.float()[..., None]).sum(1)                           # (B, NS)
-    a = model.readout0._score(out0.lr_F.float()) + months.clamp(min=1).log()[:, :, None, None]
+    a = model.readout0._score(out0.coarse_features.float()) + months.clamp(min=1).log()[:, :, None, None]
     a = a.masked_fill((months == 0)[:, :, None, None], float("-inf"))
     w = a.softmax(1)                                                            # (B, NS, gh, gw)
     loss_s = F.cross_entropy(sm.flatten(0, 1), tgt.clamp(min=0).repeat_interleave(NS, 0),

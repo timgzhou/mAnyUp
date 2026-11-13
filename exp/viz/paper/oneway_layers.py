@@ -4,7 +4,7 @@ run and tile as the method figure (exp.viz.paper.method_parts).
     source env_setup/env_olmo.sh && python -m exp.viz.paper.oneway_layers --setup s8m4_qs0.5 \\
         --tile 30201@r64c0 [--layers 0 1 12]
 
-Layer 0 = the tokens as tokenized; layer k = after k blocks. MixedResOE._cross_blocks runs one block
+Layer 0 = the tokens as tokenized; layer k = after k blocks. OneWayEncoder._cross_blocks runs one block
 per trace entry, so a trace cut to k entries gives the crop tokens after k blocks, each block
 reading the season tokens ENTERING it (the figure's KV arrows). The last layer through the final
 norm must equal the model's own crop tokens (checked below).
@@ -50,8 +50,8 @@ def blank(sample):
 def layer_tokens(model, ctx, plan, batch, out, layers):
     """-> {k: (season tokens (NS, h, w, D), crop tokens (N, D))}, after k blocks, each minus the
     blank input's."""
-    lr = ctx.seasons
-    trace = ctx.lr_enc[0]
+    lr = ctx.coarse_tokens
+    trace = ctx.coarse_cache[0]
     ms, ss, season, _ = model._inputs(batch.ms, batch.ss, batch.season, batch.present)
     mix = model.mix
     n = len(trace)
@@ -72,13 +72,13 @@ def layer_tokens(model, ctx, plan, batch, out, layers):
             return lr_.pooled(xl).float()[0], h.pooled(xc).float()[:, 0, 0, 0]
 
         for k in layers:
-            a, b = at(lr, trace, ctx.lr_enc[1], hr, sets, k)
+            a, b = at(lr, trace, ctx.coarse_cache[1], hr, sets, k)
             a0, b0 = at(lr0, trace0, x0, hr0, sets0, k)
             # (the final layer stays raw: the method figure's features, method_parts' PCA)
             res[k] = ((a.cpu(), b.cpu()) if k >= n else ((a - a0).cpu(), (b - b0).cpu()))
         last = mix._cross_blocks(lr, trace, sets, mix.L, True)[0]
         last = hr.pooled(mix.encoder.norm(last)).float()[:, 0, 0, 0]
-    gap = float((last - out.hr.float()).abs().max())
+    gap = float((last - out.fine_features.float()).abs().max())
     if gap > 1e-3:
         raise RuntimeError(f"truncated-trace crop tokens differ from the model's by {gap}")
     print(f"crop tokens check: max gap to the model's final tokens {gap:.2e}")
@@ -144,9 +144,9 @@ def main():
 
     # tokens per layer: one PCA basis over both rows
     # (final layer first: PCA draws random numbers, this way the same ones as method_parts)
-    for k, (lr_F, hr) in sorted(res.items(), key=lambda kv: kv[0] < len(ctx.lr_enc[0])):
+    for k, (lr_F, hr) in sorted(res.items(), key=lambda kv: kv[0] < len(ctx.coarse_cache[0])):
         flat = lr_F.reshape(-1, lr_F.shape[-1])
-        if k < len(ctx.lr_enc[0]):
+        if k < len(ctx.coarse_cache[0]):
             # before the final layer: each row loses its own mean (else the constant offset
             # between seasons and crops takes a principal component), and both weigh the same
             # in the fit, whatever their token counts

@@ -12,7 +12,7 @@ from olmoearth_pretrain.datatypes import MaskedOlmoEarthSample
 from exp.common.tasks import TASKS
 from manyup.encoders.olmoearth import _to_device
 from manyup.mistr.data_cpu import Collate, Paired
-from manyup.mistr.data import GPUComposer, RawCollate, RawPaired
+from manyup.mistr.data import CompositeOnGPU, RawCollate, RawPaired
 
 
 def compare(a, b, what):
@@ -49,7 +49,7 @@ def main():
         idx = list(range(0, len(old_ds), max(1, len(old_ds) // a.n)))[:a.n]
         old = Collate(task)([old_ds[i] for i in idx])
         rb = RawCollate(task, new_ds.group)([new_ds[i] for i in idx])
-        new = GPUComposer(task, new_ds.group, new_ds.parts)(rb)
+        new = CompositeOnGPU(task, new_ds.group, new_ds.parts)(rb)
         lines = []
         for k in ("ms", "ss"):
             o = _to_device(getattr(old, k), dev, torch.bfloat16)

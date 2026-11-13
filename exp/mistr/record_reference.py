@@ -30,7 +30,7 @@ from manyup.mistr.baselines import build_model, build_selector_for
 from manyup.mistr.config import RunConfig, from_dict
 from manyup.mistr.data_cpu import Batch
 from manyup.mistr.data import gpu_loader
-from manyup.mistr.selection import Context
+from manyup.mistr.selection import CoarsePass
 
 OUT = Path("checkpoints/reference")
 FINAL = Path("checkpoints/configs/final")
@@ -87,11 +87,11 @@ def record(task_name, arm, cfg, batches):
            "selector": [{k: v.cpu() for k, v in m.state_dict().items()} for m in sel.modules()],
            "batches": []}
     for b in gb:
-        ctx = Context.from_batch(model, b)
+        ctx = CoarsePass.from_batch(model, b)
         s = sel(ctx)
         logits, _, nc = step(model, sel, b)
         res["batches"].append({"prediction": logits.float().cpu(),
-                               "coarse_prediction": ctx.out0.logits.float().cpu(),
+                               "coarse_prediction": ctx.out0.prediction.float().cpu(),
                                "windows": plan_tensors(s.plan), "crops": nc})
     res["compute"] = measure_compute(model, sel, gb, len(gb))
     if cfg.train.stage1_epochs:                          # stage 1 picks: oracle and random
@@ -100,7 +100,7 @@ def record(task_name, arm, cfg, batches):
             torch.manual_seed(0)
             o = oracle_selector(replace(cfg, train=replace(cfg.train, stage1_scorer=sc)), model,
                                 (gb[0].ms, gb[0].ss))
-            res[f"stage1_{sc}"] = plan_tensors(o(Context.from_batch(model, gb[0])).plan)
+            res[f"stage1_{sc}"] = plan_tensors(o(CoarsePass.from_batch(model, gb[0])).plan)
         set_attn(model, cfg.model.attn)
     # one training-mode forward (loss only: backward is not deterministic in bf16)
     model.train()

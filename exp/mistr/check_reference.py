@@ -26,7 +26,7 @@ from exp.mistr.record_reference import OUT, plan_tensors, to
 from exp.mistr.train import measure_compute, oracle_selector, set_attn, step
 from manyup.mistr.baselines import build_model, build_selector_for
 from manyup.mistr.config import RunConfig, from_dict
-from manyup.mistr.selection import Context
+from manyup.mistr.selection import CoarsePass
 
 
 class _Renamed:
@@ -85,10 +85,10 @@ def check(path: Path, batches, atol: float, loss_tol: float) -> list[str]:
     for m in sel.modules():
         m.eval()
     for i, (b, r) in enumerate(zip(gb, ref["batches"])):
-        ctx = Context.from_batch(model, b)
+        ctx = CoarsePass.from_batch(model, b)
         s = sel(ctx)
         logits, _, nc = step(model, sel, b)
-        for k, v in (("prediction", logits), ("coarse_prediction", ctx.out0.logits)):
+        for k, v in (("prediction", logits), ("coarse_prediction", ctx.out0.prediction)):
             d = (v.float().cpu() - r[k]).abs().max().item()
             if d > atol:
                 bad.append(f"batch {i} {k}: max diff {d:.2e}")
@@ -106,7 +106,7 @@ def check(path: Path, batches, atol: float, loss_tol: float) -> list[str]:
             torch.manual_seed(0)
             o = oracle_selector(replace(cfg, train=replace(cfg.train, stage1_scorer=sc)), model,
                                 (gb[0].ms, gb[0].ss))
-            if not same_windows(plan_tensors(o(Context.from_batch(model, gb[0])).plan),
+            if not same_windows(plan_tensors(o(CoarsePass.from_batch(model, gb[0])).plan),
                                 ref[f"stage1_{sc}"]):
                 bad.append(f"stage 1 {sc} picks differ")
         set_attn(model, cfg.model.attn)

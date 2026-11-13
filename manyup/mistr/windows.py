@@ -9,7 +9,7 @@ TILE = 64
 
 
 @dataclass
-class Plan:
+class Windows:
     """N crops, each one month (or one raw acquisition) of one sample at `patch` px.
 
     b, t      (N,) long   sample, month slot (the decoder routes by it)
@@ -47,7 +47,7 @@ class Plan:
         """Footprint side in ps4 cells (a ps2 crop: part of one)."""
         return max(1, self.patch // LOOKUP_PS)
 
-    def split(self, patch: int) -> "Plan":
+    def split(self, patch: int) -> "Windows":
         """Each window as its (self.patch / patch)^2 sub-windows at `patch` px, consecutive (a
         crop's i-th sub-window at row-major index i); b, t, y, x, src_t, slot repeated."""
         f = self.patch // patch
@@ -57,17 +57,17 @@ class Plan:
         r = lambda v: None if v is None else v.repeat_interleave(k)              # noqa: E731
         o = torch.arange(f, device=self.b.device) * patch
         dy, dx = (o.repeat_interleave(f).repeat(len(self)), o.repeat(f).repeat(len(self)))
-        return Plan(r(self.b), r(self.t), r(self.y), r(self.x), r(self.py) + dy, r(self.px) + dx,
+        return Windows(r(self.b), r(self.t), r(self.y), r(self.x), r(self.py) + dy, r(self.px) + dx,
                     patch, self.src, r(self.src_t), r(self.slot), self.offgrid)
 
-    def shifted(self, d: int) -> "Plan":
+    def shifted(self, d: int) -> "Windows":
         """Windows moved by d px (a padded frame's grid -> the tile), clamped into the tile."""
         py, px = ((v + d).clamp(0, TILE - self.patch) for v in (self.py, self.px))
-        return Plan(self.b, self.t, py // LOOKUP_PS, px // LOOKUP_PS, py, px, self.patch,
+        return Windows(self.b, self.t, py // LOOKUP_PS, px // LOOKUP_PS, py, px, self.patch,
                     self.src, self.src_t, self.slot, self.offgrid)
 
     @classmethod
-    def from_grid(cls, mask: torch.Tensor, patch: int) -> "Plan":
+    def from_grid(cls, mask: torch.Tensor, patch: int) -> "Windows":
         """mask (B, T, 64 / patch, 64 / patch) bool on the patch's own non-overlapping grid ->
         the plan; (y, x) = the ps4 cell under each window's top-left pixel."""
         b, t, gy, gx = mask.nonzero(as_tuple=True)
@@ -75,13 +75,13 @@ class Plan:
         return cls(b, t, py // LOOKUP_PS, px // LOOKUP_PS, py, px, patch)
 
     @classmethod
-    def empty(cls, patch: int, device) -> "Plan":
+    def empty(cls, patch: int, device) -> "Windows":
         z = torch.zeros(0, dtype=torch.long, device=device)
         return cls(z, z, z, z, z, z, patch)
 
     @classmethod
     def from_mask(cls, mask: torch.Tensor, patch: int, loc_px: torch.Tensor | None = None
-                  ) -> "Plan":
+                  ) -> "Windows":
         """mask (B, T, 16, 16) bool of picked (month, cell) -> the plan. A cell's window is
         loc_px[cell] when given (a candidate lattice, --loc_stride), else the patch-px window
         centred on the cell, clamped into the tile."""

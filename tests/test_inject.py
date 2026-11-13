@@ -12,7 +12,7 @@ def _setup():
     from olmoearth_pretrain.datatypes import MaskedOlmoEarthSample, MaskValue
     from exp.common.config import MODEL_SIZE_TO_ID
     from manyup.encoders.olmoearth import OlmoEarthEncoder, OlmoEarthInput, _to_device
-    from manyup.mistr.encoder import MixedResOE
+    from manyup.mistr.encoder import OneWayEncoder
 
     enc = OlmoEarthEncoder(MODEL_SIZE_TO_ID["tiny"], OlmoEarthInput({"S1": "sentinel1"}),
                            16, 64, name="tiny").cuda().eval()
@@ -28,7 +28,7 @@ def _setup():
         d[name + "_mask"] = mask
     sample = _to_device(MaskedOlmoEarthSample(**d), "cuda", torch.bfloat16)
     # lr_ps = the crops' 4 px: a crop's centre offset is 0, as on its own grid
-    return enc, MixedResOE(enc.encoder, 0, "center", 4).cuda().eval(), sample
+    return enc, OneWayEncoder(enc.encoder, 0, "center", 4).cuda().eval(), sample
 
 
 @torch.no_grad()
@@ -251,11 +251,11 @@ def test_native_set_readout_footprints():
     their footprint, each cell getting its 4x4 px part of the crop's head map pooled to the
     footprint size."""
     import torch.nn.functional as F
-    from manyup.mistr.decoder import NativeSetReadout
+    from manyup.mistr.decoder import AttentionPoolDecoder
     g = torch.Generator().manual_seed(4)
     B, NS, h, T, D, C = 1, 2, 4, 4, 8, 2
     lin = torch.nn.Linear(D, C * 16 * 16)
-    ro = NativeSetReadout(D)
+    ro = AttentionPoolDecoder(D)
     ro.score = torch.nn.Sequential(torch.nn.Identity(), torch.nn.Linear(D, 1))
     with torch.no_grad():                     # score = feature channel 0: crops dominate
         ro.score[1].weight.zero_()
@@ -286,11 +286,11 @@ def test_native_set_leave_one_out_equals_rerunning_without_the_crop():
     """--joint's in-context value: removing crop j's weight from its cell's softmax pool,
     (out - w_j L_j) / (1 - w_j), equals the readout re-run without crop j."""
     from einops import rearrange
-    from manyup.mistr.decoder import NativeSetReadout
+    from manyup.mistr.decoder import AttentionPoolDecoder
     g = torch.Generator().manual_seed(5)
     B, NS, h, T, D, C = 2, 4, 4, 6, 8, 3
     lin = torch.nn.Linear(D, C * 16 * 16)
-    ro = NativeSetReadout(D)
+    ro = AttentionPoolDecoder(D)
     with torch.no_grad():
         ro.score[1].weight.normal_(generator=g)
     lr_F = torch.randn(B, NS, h, h, D, generator=g)
@@ -342,14 +342,14 @@ def _time_setup(seed=6):
 
 
 def test_native_set_offgrid_matches_grid():
-    """NativeSetReadout with pixel positions (--jitter): on-grid pixels reproduce the per-cell
+    """AttentionPoolDecoder with pixel positions (--jitter): on-grid pixels reproduce the per-cell
     pool exactly; an off-grid crop only changes the pixels it covers."""
     import torch
     from torch import nn
-    from manyup.mistr.decoder import NativeSetReadout
+    from manyup.mistr.decoder import AttentionPoolDecoder
     torch.manual_seed(0)
     B, NS, D, C, N = 2, 4, 8, 3, 40
-    ro = NativeSetReadout(D)
+    ro = AttentionPoolDecoder(D)
     nn.init.normal_(ro.score[1].weight)
     lin = nn.Linear(D, C * 256)
     lr_F = torch.randn(B, NS, 4, 4, D)
@@ -379,10 +379,10 @@ def test_native_set_ps16_window_matches_grid():
     footprint on the grid (hr_size 4)."""
     import torch
     from torch import nn
-    from manyup.mistr.decoder import NativeSetReadout
+    from manyup.mistr.decoder import AttentionPoolDecoder
     torch.manual_seed(1)
     B, NS, D, C, N = 2, 4, 8, 3, 30
-    ro = NativeSetReadout(D)
+    ro = AttentionPoolDecoder(D)
     nn.init.normal_(ro.score[1].weight)
     lin = nn.Linear(D, C * 256)
     lr_F = torch.randn(B, NS, 4, 4, D)

@@ -15,7 +15,7 @@ join one sequence per sample.
     dense      upstream repeats coarse tokens to the grid. Here every token writes its footprint
                through the fixed models' readout, its time attention included: the same dense
                output as repeating, with the model's own head
-A month without every modality has no tokens (MixedResModel crops' rule).
+A month without every modality has no tokens (MiSTR crops' rule).
 """
 import json
 from pathlib import Path
@@ -27,8 +27,8 @@ from torch import nn
 from manyup.encoders.olmoearth import _pad_space, _spatial_size, crop_patches
 from manyup.mistr.encoder import Packed
 from manyup.mistr.baselines.base import BaselineModel, frame_side, rgb_frames
-from manyup.mistr.model import Out
-from manyup.mistr.windows import LOOKUP_PS, Plan
+from manyup.mistr.model import MixedPassOutput
+from manyup.mistr.windows import LOOKUP_PS, Windows
 from manyup.mistr.selection import Selection
 
 BINS = 512                  # upstream's compute_patch_entropy_vectorized
@@ -90,7 +90,7 @@ class AptSelector:
         for mask, p in ((coarse, self.patch), (fine, self.fine)):
             b, t, gy, gx = mask.nonzero(as_tuple=True)
             py, px = gy * p - self.frame_lo, gx * p - self.frame_lo      # tile pixels
-            plans.append(Plan(b, t, (py // LOOKUP_PS).clamp(0, 15), (px // LOOKUP_PS).clamp(0, 15),
+            plans.append(Windows(b, t, (py // LOOKUP_PS).clamp(0, 15), (px // LOOKUP_PS).clamp(0, 15),
                               py, px, p))
         return Selection(plans, coarse)
 
@@ -107,11 +107,11 @@ class AptModel(BaselineModel):
         nn.init.zeros_(self.zero_conv.bias)
         self.readout.no_base = True
 
-    def _crops(self, src, p: Plan):
-        """Plan p's windows of src on the padded frame (N, p x p single-frame samples)."""
+    def _crops(self, src, p: Windows):
+        """Windows p's windows of src on the padded frame (N, p x p single-frame samples)."""
         return crop_patches(src, p.b, p.t, p.py + self.lo, p.px + self.lo, p.patch, pixels=True)
 
-    def _sub_embeddings(self, src, p: Plan):
+    def _sub_embeddings(self, src, p: Windows):
         """Upstream's second path: each coarse patch's fine sub-patch embeddings, no encodings,
         conv-pooled -> (N, token slots, D)."""
         enc, f = self.mix.encoder, p.patch // 2
@@ -127,7 +127,7 @@ class AptModel(BaselineModel):
         x = x.view(-1, 2, 2, n, D).permute(0, 3, 4, 1, 2).reshape(-1, D, 2, 2)
         return self.zero_conv(self.patch_attn(x)[..., 0, 0]).view(-1, n, D)
 
-    def tokenize(self, src, p: Plan) -> Packed:
+    def tokenize(self, src, p: Windows) -> Packed:
         tok = self.mix.embed(self._crops(src, p), p.patch, slot=p.t, py=p.py + self.lo,
                              px=p.px + self.lo)
         if p.patch == self.cfg.lr_patch:
@@ -135,7 +135,7 @@ class AptModel(BaselineModel):
         return tok
 
     def forward(self, ms, ss, season, present, plan, logw=None, dates=None, seasons=None,
-                lr_enc=None) -> Out:
+                lr_enc=None) -> MixedPassOutput:
         ms, ss, season, present = self._inputs(ms, ss, season, present)
         plans = [p for p in plan if len(p)]
         side = frame_side(ss, self.cfg.lr_patch)
@@ -157,4 +157,4 @@ class AptModel(BaselineModel):
         g = side // self.cfg.lr_patch
         lr_F = hr_F.new_zeros(B, 1, g, g, hr_F.shape[-1])       # no season tokens (no_base)
         z = torch.zeros_like(season)
-        return Out(self._decode(lr_F, hr_F, plans, z, present), lr_F, hr_F)
+        return MixedPassOutput(self._decode(lr_F, hr_F, plans, z, present), lr_F, hr_F)

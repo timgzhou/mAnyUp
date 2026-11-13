@@ -145,8 +145,8 @@ def tile(model, selector, cfg, task, ds, raw_ds, tid, out_dir, run, order="sprin
     season_of = ctx.season[0].cpu()
     valid = ctx.valid[0].cpu()
     py, px, t = (v.cpu() for v in (plan.py, plan.px, plan.t))
-    lr_F = ctx.out0.lr_F[0].float().cpu()                           # (NS, h, w, D)
-    hr = out.hr.float().cpu()                                        # (N, D) plan order
+    lr_F = ctx.out0.coarse_features[0].float().cpu()                           # (NS, h, w, D)
+    hr = out.fine_features.float().cpu()                                        # (N, D) plan order
     pca = PCA(torch.cat([lr_F.reshape(-1, lr_F.shape[-1]), hr]))
     d = out_dir / tid.replace("@", "_")
     one = d / "single"
@@ -189,7 +189,7 @@ def tile(model, selector, cfg, task, ds, raw_ds, tid, out_dir, run, order="sprin
     pal = np.array([(0, 0, 0)] + [tab[i] for i in range(1, 19)] + [(1, 1, 1)])
     tgt = batch.target[0].long().numpy()
     save("label", to_img(pal[np.where(tgt < 0, 19, tgt)]))
-    for name, lg in (("pred_lr_pass", ctx.out0.logits), ("pred_final", out.logits)):
+    for name, lg in (("pred_lr_pass", ctx.out0.prediction), ("pred_final", out.prediction)):
         save(name, to_img(pal[lg[0].argmax(0).cpu().numpy()]))
     ent = ex["ent"][0].float().cpu().numpy()
     save("entropy", to_img(plt.get_cmap("viridis")(ent / max(ent.max(), 1e-6))))
@@ -218,7 +218,7 @@ def tile(model, selector, cfg, task, ds, raw_ds, tid, out_dir, run, order="sprin
             "windows_per_season": {SEASONS[s]: int(sel[s].sum()) for s in range(NS)},
             "months_with_picks": [MONTHS[m] for m in active],
             "months_present": [MONTHS[m] for m in range(T) if valid[m]],
-            "pixel_acc_lr_pass": acc(ctx.out0.logits), "pixel_acc_final": acc(out.logits),
+            "pixel_acc_lr_pass": acc(ctx.out0.prediction), "pixel_acc_final": acc(out.prediction),
             "pca": "3 principal components of this tile's season tokens + crop tokens",
             "s2": "median composites of the raw acquisitions (display only)",
             "stack_order_front_first": {"months": [MONTHS[m] for m in mo],

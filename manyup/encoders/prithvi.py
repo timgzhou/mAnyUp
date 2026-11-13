@@ -1,4 +1,4 @@
-"""Prithvi-EO-2.0 (IBM / NASA, arXiv:2412.02732) behind the encoder interface manyup.mistr.encoder.MixedResOE
+"""Prithvi-EO-2.0 (IBM / NASA, arXiv:2412.02732) behind the encoder interface manyup.mistr.encoder.OneWayEncoder
 uses, so the mixed-resolution model runs it unchanged: same packing, same blocks API, same heads.
 
 Prithvi is a plain MAE ViT, NOT a FlexiViT: one 16 x 16 Conv3d kernel (tubelet 1), 6 HLS bands,
@@ -21,7 +21,7 @@ What makes it flexible here:
 
 Blocks are OlmoEarth Blocks carrying Prithvi's weights (timm's fused qkv split into q, k, v;
 LayerNorm eps 1e-5, GELU, no layer scale, as timm builds Prithvi), so varlen FlashAttention and
-MixedResOE's cross-attention paths work as for OlmoEarth. The cls token is dropped (dense task,
+OneWayEncoder's cross-attention paths work as for OlmoEarth. The cls token is dropped (dense task,
 packed sequences); the head and readout are trained anyway.
 
 Input: the OlmoEarth-packed sample (OlmoEarthInput, "sentinel2_l2a" only): its COMPUTED
@@ -81,7 +81,7 @@ def resize_matrix(p: int) -> torch.Tensor:
 
 
 class PrithviOE(nn.Module):
-    """The encoder object MixedResOE wraps: blocks, norm, embedding_size, and mixres_embed (its
+    """The encoder object OneWayEncoder wraps: blocks, norm, embedding_size, and mixres_embed (its
     tokenizer, in place of OlmoEarth's patch embedding + composite encodings)."""
 
     def __init__(self, name: str = "prithvi_tiny", pretrained: bool = True):

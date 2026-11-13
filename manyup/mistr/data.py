@@ -166,7 +166,7 @@ class RawCollate:
                         season, frac)
 
 
-class GPUComposer:
+class CompositeOnGPU:
     """RawBatch (on the GPU) -> manyup.mistr.data_cpu.Batch."""
 
     def __init__(self, task: Task, group: int, parts: dict):
@@ -273,7 +273,7 @@ class GPUComposer:
 class GPULoader:
     """A DataLoader of RawBatches whose iteration yields GPU-composited Batches."""
 
-    def __init__(self, dl: DataLoader, composer: GPUComposer):
+    def __init__(self, dl: DataLoader, composer: CompositeOnGPU):
         self.dl, self.composer = dl, composer
         self.dataset = dl.dataset
 
@@ -299,4 +299,4 @@ def gpu_loader(task: Task, split: str, batch_size: int, num_workers: int, shuffl
                     persistent_workers=num_workers > 0,
                     prefetch_factor=2 if num_workers else None,
                     drop_last=shuffle, pin_memory=True)
-    return GPULoader(dl, GPUComposer(task, ds.group, ds.parts))
+    return GPULoader(dl, CompositeOnGPU(task, ds.group, ds.parts))

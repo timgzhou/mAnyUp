@@ -27,7 +27,7 @@ from exp.mistr.record_reference import OUT, to
 from exp.mistr.train import val_threshold
 from manyup.mistr.baselines import build_model
 from manyup.mistr.config import RunConfig, from_dict
-from manyup.mistr.selection import (Context, WindowSelector, pixel_entropy, pixel_label_loss,
+from manyup.mistr.selection import (CoarsePass, WindowSelector, pixel_entropy, pixel_label_loss,
                                      season_maps)
 
 
@@ -48,7 +48,7 @@ def check(task_name, arm, problems):
     model.load_state_dict(ref["model"])
     model.eval()
     b = to(load_old(OUT / f"{task_name}_batches.pt")[0], "cuda")
-    ctx = Context.from_batch(model, b)
+    ctx = CoarsePass.from_batch(model, b)
     season = ctx.season
     valid = ctx.valid
     cp = base.select.crop_px
@@ -74,7 +74,7 @@ def check(task_name, arm, problems):
             problems.append(f"{task_name} {arm} where {where}: {per.tolist()[:6]}... windows, want {k}")
     # oracle: picked windows' loss >= every unpicked one (per sample)
     sel = WindowSelector(cp, replace(q0, where="oracle"), base.model.lr_patch, model.device)
-    loss = sel.pool(pixel_label_loss(ctx.out0.logits.float(), ctx.target), cp)
+    loss = sel.pool(pixel_label_loss(ctx.out0.prediction.float(), ctx.target), cp)
     w = run(where="oracle")
     lo = sel.frame_lo(cp)
     for bb in range(ctx.B):
@@ -86,7 +86,7 @@ def check(task_name, arm, problems):
             problems.append(f"{task_name} {arm} where oracle: sample {bb} skips a higher-loss window")
             break
     with torch.autocast("cuda", dtype=torch.bfloat16):     # (as the selector computes them)
-        m = season_maps(model, ctx.out0.lr_F)
+        m = season_maps(model, ctx.out0.coarse_features)
     m = m.float()
     ent = sel.pool(pixel_entropy(m), cp).view(ctx.B, ctx.NS, G, G)
     lss = sel.pool(pixel_label_loss(m, ctx.target.repeat_interleave(ctx.NS, 0)), cp).view(

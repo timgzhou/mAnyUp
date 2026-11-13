@@ -3,13 +3,13 @@ import torch
 from olmoearth_pretrain.data.constants import Modality
 
 from manyup.encoders.olmoearth import _pad_space, _spatial_size
-from manyup.mistr.model import MixedResModel
-from manyup.mistr.windows import Plan
+from manyup.mistr.model import MiSTR
+from manyup.mistr.windows import Windows
 from manyup.mistr.selection import Selection
 
 
-class BaselineModel(MixedResModel):
-    """MixedResModel on seasons, or (baseline.tokens months) with the monthly images in the
+class BaselineModel(MiSTR):
+    """MiSTR on seasons, or (baseline.tokens months) with the monthly images in the
     season sample's place and every month its own slot, the fixed monthly models' input."""
 
     def __init__(self, task, cfg, pretrained: bool = True):
@@ -34,11 +34,11 @@ class NoCrops:
 
     def __call__(self, ctx) -> Selection:
         empty = torch.zeros(ctx.B, ctx.T, 16, 16, dtype=torch.bool, device=ctx.season.device)
-        return Selection(Plan.empty(4, ctx.season.device), empty)
+        return Selection(Windows.empty(4, ctx.season.device), empty)
 
 
 def frame_side(sample, patch: int) -> int:
-    """The padded square side a patch tiles (MixedResOE.embed): the tile if it divides it."""
+    """The padded square side a patch tiles (OneWayEncoder.embed): the tile if it divides it."""
     h = _spatial_size(sample)
     return -(-h // patch) * patch
 

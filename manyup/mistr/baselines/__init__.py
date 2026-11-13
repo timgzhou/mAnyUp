@@ -9,16 +9,16 @@ from manyup.mistr.baselines.apt import AptModel, AptSelector
 from manyup.mistr.baselines.base import NoCrops
 from manyup.mistr.baselines.upsample import UpsampleModel
 from manyup.mistr.baselines.vid_tldr import TldrModel
-from manyup.mistr.model import MixedResModel
+from manyup.mistr.model import MiSTR
 from manyup.mistr.selection import build_selector
 
 MODELS = {"upsample": UpsampleModel, "tldr": TldrModel, "apt": AptModel}
 
 
-def build_model(task, cfg, pretrained: bool = True) -> MixedResModel:
+def build_model(task, cfg, pretrained: bool = True) -> MiSTR:
     """cfg: RunConfig."""
     if cfg.baseline is None:
-        return MixedResModel(task, cfg.model, pretrained)
+        return MiSTR(task, cfg.model, pretrained)
     if task.per_step:
         raise ValueError("baselines: one map per time series (not per-step tasks)")
     return MODELS[cfg.baseline.method](task, cfg, pretrained)

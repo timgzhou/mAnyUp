@@ -41,7 +41,7 @@ from exp.viz.paper.method_parts import median_composites, s2_stretch  # noqa: E4
 from exp.viz.paper.method_scan import RUNS, build  # noqa: E402
 from manyup.data.temporal import All  # noqa: E402
 from manyup.mistr.data_cpu import Collate, Paired  # noqa: E402
-from manyup.mistr.selection import Context, season_maps, spatial_uncertainty  # noqa: E402
+from manyup.mistr.selection import CoarsePass, season_maps, spatial_uncertainty  # noqa: E402
 
 OUT = "figures/paper/selector"
 PAPER = ("s8m4_qs0.5", "40304@r64c0")   # the tile in the paper (figures/paper/07_MiSTR-sample.pdf)
@@ -55,20 +55,20 @@ LR = r"$S_{\mathrm{LR}}T_{\mathrm{season}}$"
 
 @torch.no_grad()
 def compute(model, selector, batch, cp):
-    ctx = Context.from_batch(model, batch)
+    ctx = CoarsePass.from_batch(model, batch)
     sel = selector(ctx)
     plan = sel.plan[0]
     out = model(batch.ms, batch.ss, batch.season, batch.present, sel.plan, None, None,
-                ctx.seasons, ctx.lr_enc)                        # the second pass, as at inference
+                ctx.coarse_tokens, ctx.coarse_cache)                        # the second pass, as at inference
     out0 = ctx.out0
     tgt = batch.target.cuda().long()[0]
     ok = tgt >= 0
     NS = ctx.NS
-    loss = F.cross_entropy(out0.logits.float(), tgt.clamp(min=0)[None], reduction="none")[0]
-    loss1 = F.cross_entropy(out.logits.float(), tgt.clamp(min=0)[None], reduction="none")[0]
+    loss = F.cross_entropy(out0.prediction.float(), tgt.clamp(min=0)[None], reduction="none")[0]
+    loss1 = F.cross_entropy(out.prediction.float(), tgt.clamp(min=0)[None], reduction="none")[0]
     acc = lambda lg: float(((lg[0].argmax(0) == tgt) & ok).float().sum() / ok.float().sum())  # noqa: E731
     with torch.autocast("cuda", dtype=torch.bfloat16):
-        sm = season_maps(model, out0.lr_F).float()                              # (NS, C, H, W)
+        sm = season_maps(model, out0.coarse_features).float()                              # (NS, C, H, W)
     loss_s = F.cross_entropy(sm, tgt.clamp(min=0)[None].expand(NS, -1, -1), reduction="none")
     # per crop window: mean over its labelled pixels (NaN where it has none)
     lab = F.avg_pool2d(ok.float()[None, None], cp)[0, 0]
@@ -78,13 +78,13 @@ def compute(model, selector, batch, cp):
     chosen = torch.full((g, g), -1, dtype=torch.long, device=tgt.device)       # season per window
     chosen[plan.py // cp, plan.px // cp] = ctx.season[0, plan.t]
     months = (F.one_hot(ctx.season.clamp(min=0), NS).float() * ctx.valid.float()[..., None]).sum(1)
-    a = model.readout0._score(out0.lr_F.float()) + months.clamp(min=1).log()[:, :, None, None]
+    a = model.readout0._score(out0.coarse_features.float()) + months.clamp(min=1).log()[:, :, None, None]
     w = a.masked_fill((months == 0)[:, :, None, None], float("-inf")).softmax(1)[0]
-    return dict(pred=out0.logits[0].argmax(0).cpu().numpy(), target=tgt.cpu().numpy(),
+    return dict(pred=out0.prediction[0].argmax(0).cpu().numpy(), target=tgt.cpu().numpy(),
                 loss=torch.where(ok, loss, torch.nan).cpu().numpy(),
-                pred1=out.logits[0].argmax(0).cpu().numpy(),
+                pred1=out.prediction[0].argmax(0).cpu().numpy(),
                 loss1=torch.where(ok, loss1, torch.nan).cpu().numpy(),
-                acc0=acc(out0.logits), acc1=acc(out.logits),
+                acc0=acc(out0.prediction), acc1=acc(out.prediction),
                 ent=spatial_uncertainty(ctx)[0].float().cpu().numpy(),
                 win_s=win_s.cpu().numpy(), chosen=chosen.cpu().numpy(),
                 attn=w.float().cpu().numpy(), crops=len(plan))

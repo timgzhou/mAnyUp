@@ -33,7 +33,7 @@ from manyup.mistr import load_legacy  # noqa: E402
 from manyup.mistr.baselines import build_model, build_selector_for  # noqa: E402
 from manyup.mistr.config import RunConfig, apply_overrides, from_dict  # noqa: E402
 from manyup.mistr.data_cpu import loader  # noqa: E402
-from manyup.mistr.selection import Context, WindowSelector, build_selector  # noqa: E402
+from manyup.mistr.selection import CoarsePass, WindowSelector, build_selector  # noqa: E402
 
 
 def n_crops(plan) -> int:
@@ -42,14 +42,14 @@ def n_crops(plan) -> int:
 
 def step(model, selector, batch):
     """One batch -> (logits, auxiliary loss or None, crops)."""
-    ctx = Context.from_batch(model, batch)
+    ctx = CoarsePass.from_batch(model, batch)
     sel = selector(ctx)
     reuse = not model.training and not torch.is_grad_enabled()    # inference: embed once
-    if reuse and ctx.seasons is not None and n_crops(sel.plan) == 0:
-        return ctx.out0.logits, sel.aux, 0      # no windows: the coarse pass IS the output
+    if reuse and ctx.coarse_tokens is not None and n_crops(sel.plan) == 0:
+        return ctx.out0.prediction, sel.aux, 0      # no windows: the coarse pass IS the output
     out = model(batch.ms, batch.ss, batch.season, batch.present, sel.plan, sel.logw,
-                batch.dates, ctx.seasons if reuse else None, ctx.lr_enc if reuse else None)
-    return out.logits, sel.aux, n_crops(sel.plan)
+                batch.dates, ctx.coarse_tokens if reuse else None, ctx.coarse_cache if reuse else None)
+    return out.prediction, sel.aux, n_crops(sel.plan)
 
 
 @torch.no_grad()
@@ -80,7 +80,7 @@ def val_threshold(model, selector, dl, limit=0) -> bool:
     for i, batch in enumerate(dl):
         if limit and i >= limit:
             break
-        ctx = Context.from_batch(model, batch)
+        ctx = CoarsePass.from_batch(model, batch)
         u.append(selector.threshold_values(ctx).float().cpu())
     u = torch.cat(u)
     u = u[torch.randperm(len(u))[:4_000_000]]
@@ -91,7 +91,7 @@ def val_threshold(model, selector, dl, limit=0) -> bool:
         for i, batch in enumerate(dl):
             if limit and i >= limit:
                 break
-            x, ratio = selector.extra_values(Context.from_batch(model, batch))
+            x, ratio = selector.extra_values(CoarsePass.from_batch(model, batch))
             v.append(x.cpu())
             ratios.append(ratio)
         v = torch.cat(v)
@@ -268,7 +268,7 @@ def run(cfg: RunConfig) -> dict:
                 break
             target = batch.target.cuda()
             if tc.freeze_model:     # the selector's own loss only: no crop pass needed
-                sel = active(Context.from_batch(model, batch))
+                sel = active(CoarsePass.from_batch(model, batch))
                 if sel.aux is None:
                     raise ValueError("train.freeze_model: the selector gives no training loss")
                 loss, aux, nc = sel.aux, sel.aux, n_crops(sel.plan)

@@ -1,6 +1,6 @@
 """Selecting the spatiotemporal windows MiSTR re-encodes at fine resolution (paper Sec. 3.2).
 
-From the model's coarse pass (Context.out0), a WindowSelector picks
+From the model's coarse pass (CoarsePass.out0), a WindowSelector picks
     where   which crop windows of the tile: those whose coarse-prediction uncertainty is above one
             global threshold (the (1 - q) quantile of the training batches, refit on val before
             testing; q = select.quadrant.q_s); alternatives: random / grid / oracle windows,
@@ -11,10 +11,10 @@ From the model's coarse pass (Context.out0), a WindowSelector picks
     extra   (select.quadrant.time_extra) the next step of the most uncertain picked windows too,
             time_extra more (window, step) pairs per picked window on average, by a second
             global threshold
-and returns the Plan the model encodes. Windows tile the 64 px tile on their own grid (padded
+and returns the Windows the model encodes. Windows tile the 64 px tile on their own grid (padded
 and centred when the crop size does not divide 64, as the coarse tokens are).
 
-The warm-up stage (train.stage1_epochs) uses a Selector: a lattice of windows (Geometry),
+The warm-up stage (train.stage1_epochs) uses a WarmupSelector: a lattice of windows (WarmupLattice),
 scored by the label loss of the coarse prediction (oracle) or at random, the top n of each
 sample, every present month.
 
@@ -29,8 +29,8 @@ from einops import rearrange
 from torch import nn
 
 from manyup.encoders.olmoearth import _to_device
-from manyup.mistr.model import LR_PS, MixedResModel
-from manyup.mistr.windows import LOOKUP_PS, TILE, Plan
+from manyup.mistr.model import LR_PS, MiSTR
+from manyup.mistr.windows import LOOKUP_PS, TILE, Windows
 from manyup.timAnyUp import topk_mask
 
 H = TILE // LOOKUP_PS       # the 16 x 16 ps4 cell grid the warm-up selector's scores live on
@@ -40,12 +40,12 @@ WHEN = ("attention", "entropy", "oracle", "random", "all")
 
 
 # -- the coarse pass, as a selector reads it ----------------------------------------------
-class Context:
+class CoarsePass:
     """One batch as a selector sees it. out0 is the coarse pass (coarse tokens only) of the
     model being trained, computed once on first use; target only exists while training or for
     a label oracle."""
 
-    def __init__(self, model: MixedResModel, ms, ss, season, present, target=None, dates=None):
+    def __init__(self, model: MiSTR, ms, ss, season, present, target=None, dates=None):
         dev = model.device
         self.dates = dates
         self.model = model
@@ -57,7 +57,7 @@ class Context:
         self._out0 = None
 
     @classmethod
-    def from_batch(cls, model: MixedResModel, batch) -> "Context":
+    def from_batch(cls, model: MiSTR, batch) -> "CoarsePass":
         """manyup.mistr.data_cpu.Batch -> the context (the label included: oracles read it)."""
         return cls(model, batch.ms, batch.ss, batch.season, batch.present, batch.target,
                    batch.dates)
@@ -69,14 +69,14 @@ class Context:
         return self._out0
 
     @property
-    def seasons(self):
+    def coarse_tokens(self):
         """The coarse pass's embedded coarse tokens if it ran, for reuse at inference."""
-        return None if self._out0 is None else self._out0.seasons
+        return None if self._out0 is None else self._out0.coarse_tokens
 
     @property
-    def lr_enc(self):
+    def coarse_cache(self):
         """The coarse pass's tokens through every block (one-way attention), if it ran."""
-        return None if self._out0 is None else self._out0.lr_enc
+        return None if self._out0 is None else self._out0.coarse_cache
 
     @property
     def valid(self) -> torch.Tensor:
@@ -90,7 +90,7 @@ class Context:
         return oh.any(1)
 
 
-def season_maps(model: MixedResModel, lr_F: torch.Tensor) -> torch.Tensor:
+def season_maps(model: MiSTR, lr_F: torch.Tensor) -> torch.Tensor:
     """(B, NS, h, w, D) coarse tokens -> (B NS, C, 64, 64): each coarse token's own head map
     (finer tokens area-pooled, as the decoder does). Precision follows the caller's autocast."""
     lin = model.head.linear
@@ -111,16 +111,16 @@ def pixel_entropy(logits: torch.Tensor) -> torch.Tensor:
     return -(p * p.clamp(min=1e-8).log()).sum(1)                                # (N, 64, 64)
 
 
-def spatial_uncertainty(ctx: Context) -> torch.Tensor:
+def spatial_uncertainty(ctx: CoarsePass) -> torch.Tensor:
     """(B, 64, 64) per-pixel uncertainty of the coarse pass: classification the entropy of the
     prediction; regression the variance over the used steps of each coarse token's own map
     (where the steps disagree)."""
     out0 = ctx.out0
     with torch.no_grad():
         if ctx.model.task.kind == "classification":
-            return pixel_entropy(out0.logits.float())
+            return pixel_entropy(out0.prediction.float())
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            m = season_maps(ctx.model, out0.lr_F)
+            m = season_maps(ctx.model, out0.coarse_features)
         m = m.float().view(ctx.B, ctx.NS, -1, *m.shape[-2:]).mean(2)          # (B, NS, 64, 64)
         w = ctx.used.float()[..., None, None]
         n = w.sum(1).clamp(min=1)
@@ -138,7 +138,7 @@ def pixel_label_loss(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor
 
 @dataclass
 class Selection:
-    plan: Plan | list[Plan]
+    plan: Windows | list[Windows]
     mask: torch.Tensor | None = None    # (B, T, 16, 16) picks on the ps4 grid, where defined
     logw: torch.Tensor | None = None    # (N,) per-window decoder log-weights (none here)
     aux: torch.Tensor | None = None     # an auxiliary training loss (none here)
@@ -196,7 +196,7 @@ class WindowSelector:
             raise ValueError(f"select.quadrant where {cfg.where!r} / when {cfg.when!r}: "
                              f"{WHERE} / {WHEN}")
         # a patch that does not divide the tile (ps6 coarse tokens, 12 px windows) tiles it
-        # padded, centred, to whole patches (66 / 72 px; MixedResOE.embed pads the coarse tokens
+        # padded, centred, to whole patches (66 / 72 px; OneWayEncoder.embed pads the coarse tokens
         # the same way)
         self.lo = self.frame_lo(lr_patch)
         # nested: the windows tile each coarse cell (ps16 / ps8 with 8 / 4 px windows); else
@@ -255,7 +255,7 @@ class WindowSelector:
         """(B, NS, gh, gw) the decoder's attention score of each coarse step at each coarse
         cell, -inf at unused steps; and its softmax over the steps."""
         with torch.no_grad():
-            lr_F = ctx.out0.lr_F.float()
+            lr_F = ctx.out0.coarse_features.float()
             months = (F.one_hot(ctx.season.clamp(min=0), ctx.NS).float()
                       * ctx.valid.float()[..., None]).sum(1)                     # (B, NS)
             score = ctx.model.readout0._score(lr_F)
@@ -273,7 +273,7 @@ class WindowSelector:
         if self.cfg.when == "random":
             return torch.rand(ctx.B, ctx.NS, G, G, device=ctx.season.device).masked_fill(~used, NEG)
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
-            m = season_maps(ctx.model, ctx.out0.lr_F)                    # (B NS, C, 64, 64)
+            m = season_maps(ctx.model, ctx.out0.coarse_features)                    # (B NS, C, 64, 64)
         m = m.float()
         if self.cfg.when == "entropy":
             if ctx.model.task.kind != "classification":
@@ -305,7 +305,7 @@ class WindowSelector:
         else:                   # oracle: the coarse prediction's label loss
             if ctx.target is None:
                 raise ValueError("where oracle: no label in the context")
-            s = self.pool(pixel_label_loss(ctx.out0.logits.float(), ctx.target), self.crop_px)
+            s = self.pool(pixel_label_loss(ctx.out0.prediction.float(), ctx.target), self.crop_px)
         return topk_mask(s[:, None], k)[:, 0]
 
     def extra_candidates(self, u_s, hs, rank):
@@ -330,7 +330,7 @@ class WindowSelector:
         cand, score, _, unit = self.extra_candidates(u_s, hs, self._up(r.shape[-1], r.device)(r))
         return score[cand].float(), float(cand.sum()) / max(unit, 1.0)
 
-    def __call__(self, ctx: Context) -> Selection:
+    def __call__(self, ctx: CoarsePass) -> Selection:
         q = self.cfg
         training = ctx.model.training
         u_s = self.window_uncertainty(ctx)                                     # (B, G, G)
@@ -371,7 +371,7 @@ class WindowSelector:
             top = (r.argsort(1, descending=True).argsort(1) < 1) & torch.isfinite(r)
             sg = ctx.season.clamp(min=0)[:, :, None, None].expand(B, T, G, G)
             hr = hs[:, None] & top.gather(1, sg) & valid[:, :, None, None]
-        plan = Plan.from_grid(hr, self.crop_px)
+        plan = Windows.from_grid(hr, self.crop_px)
         lo_c = self.frame_lo(self.crop_px)
         mask = None
         if lo_c or not self.nested:     # the windows' padded frame -> the tile (edges clamped)
@@ -384,7 +384,7 @@ class WindowSelector:
 
 
 # -- the warm-up stage's selector ---------------------------------------------------------
-class Geometry:
+class WarmupLattice:
     """The warm-up's candidate windows: a lattice of crop_px windows spread evenly over the
     tile (stride loc_stride), each represented by the ps4 cell under its top-left corner."""
 
@@ -418,11 +418,11 @@ class Geometry:
         return a[:, None] & a[None, :]
 
 
-class Selector:
+class WarmupSelector:
     """The warm-up: the top n candidate windows of each sample, every present month, scored by
     the coarse prediction's label loss (scorer "label", the location oracle) or at random."""
 
-    def __init__(self, geometry: Geometry, scorer: str, n: int):
+    def __init__(self, geometry: WarmupLattice, scorer: str, n: int):
         if scorer not in ("label", "random"):
             raise ValueError(f"warm-up scorer {scorer!r}: label | random")
         self.geo, self.kind, self.n = geometry, scorer, n
@@ -436,25 +436,25 @@ class Selector:
                 raise ValueError("warm-up oracle: no target in the context")
             out0 = ctx.out0             # (the coarse pass runs outside autocast)
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                return self.geo.window_mean(pixel_label_loss(out0.logits, ctx.target))
+                return self.geo.window_mean(pixel_label_loss(out0.prediction, ctx.target))
         s = torch.rand(ctx.B, ctx.T, H, H, device=ctx.present.device)
         s = s.masked_fill(~self.geo.anchors(s.device), NEG)
         where = ctx.present[:, :, None, None].expand_as(s)
         return s.masked_fill(~where, NEG).amax(1)
 
-    def __call__(self, ctx: Context) -> Selection:
+    def __call__(self, ctx: CoarsePass) -> Selection:
         where = ctx.present[:, :, None, None].expand(ctx.B, ctx.T, H, H)
         mask = topk_mask(self.window_scores(ctx)[:, None], max(1, self.n)) & where
-        return Selection(Plan.from_mask(mask, self.geo.crop_px, self.geo.loc_px), mask)
+        return Selection(Windows.from_mask(mask, self.geo.crop_px, self.geo.loc_px), mask)
 
 
-def build_selector(cfg, model: MixedResModel, example=None):
+def build_selector(cfg, model: MiSTR, example=None):
     """config.SelectConfig -> the method's WindowSelector (select.quadrant), or the warm-up
-    Selector (scorer label / random, allocator top, a loc_stride lattice)."""
+    WarmupSelector (scorer label / random, allocator top, a loc_stride lattice)."""
     if cfg.quadrant is not None:
         return WindowSelector(cfg.crop_px, cfg.quadrant, model.cfg.lr_patch, model.device)
     if cfg.allocator != "top" or cfg.loc_stride is None:
         raise ValueError("selectors: select.quadrant, or the warm-up (scorer label / random, "
                          "allocator top, loc_stride set); other selectors are archived "
                          "(git tag pre-mistr-cleanup)")
-    return Selector(Geometry(cfg.crop_px, cfg.loc_stride), cfg.scorer, cfg.n)
+    return WarmupSelector(WarmupLattice(cfg.crop_px, cfg.loc_stride), cfg.scorer, cfg.n)

@@ -23,10 +23,10 @@ import torch.nn.functional as F  # noqa: E402
 from torch import nn  # noqa: E402
 
 from exp.common.tasks import TASKS  # noqa: E402
-from manyup.mistr import MixedResModel  # noqa: E402
+from manyup.mistr import MiSTR  # noqa: E402
 from manyup.mistr.config import RunConfig, from_dict  # noqa: E402
 from manyup.mistr.data_cpu import loader  # noqa: E402
-from manyup.mistr.selection import Context, build_selector, spatial_uncertainty  # noqa: E402
+from manyup.mistr.selection import CoarsePass, build_selector, spatial_uncertainty  # noqa: E402
 
 OUT = Path("figures/paper/method")
 RUNS = {
@@ -47,7 +47,7 @@ def build(run: str, example):
     """A finished mixres run: model + selector with their best weights (val threshold table)."""
     ck = torch.load(f"checkpoints/{run}.pt", map_location="cpu", weights_only=False)
     cfg = from_dict(RunConfig, ck["config"])
-    model = MixedResModel(TASKS[cfg.task], cfg.model, pretrained=False).cuda()
+    model = MiSTR(TASKS[cfg.task], cfg.model, pretrained=False).cuda()
     model.load_state_dict(ck["model"])
     model.eval()
     selector = build_selector(cfg.select, model, example)
@@ -60,14 +60,14 @@ def build(run: str, example):
 @torch.no_grad()
 def run_batch(model, selector, batch):
     """-> the selection and both passes of one batch (inference, pass 1 reused)."""
-    ctx = Context.from_batch(model, batch)
+    ctx = CoarsePass.from_batch(model, batch)
     sel = selector(ctx)
     plan = sel.plan[0]
     out = model(batch.ms, batch.ss, batch.season, batch.present, sel.plan, None, None,
-                ctx.seasons, ctx.lr_enc)
+                ctx.coarse_tokens, ctx.coarse_cache)
     u_s, u_t, top, r = selector.uncertainties(ctx, rank=True)
     ent = spatial_uncertainty(ctx)
-    attn = ctx.model.readout0._score(ctx.out0.lr_F.float())                # (B, NS, 4, 4)
+    attn = ctx.model.readout0._score(ctx.out0.coarse_features.float())                # (B, NS, 4, 4)
     return ctx, plan, out, dict(ent=ent, u_t=u_t, top=top, attn=attn)
 
 
@@ -107,7 +107,7 @@ def main():
         B = ctx.B
         season = ctx.season
         tgt = batch.target.cuda().long()
-        p0, p1 = ctx.out0.logits.argmax(1), out.logits.argmax(1)
+        p0, p1 = ctx.out0.prediction.argmax(1), out.prediction.argmax(1)
         s2 = batch.ms.sentinel2_l2a.float()                            # (B, H, W, T, C)
         rgb = s2[..., [2, 1, 0]].mean(-1)                              # normalized brightness
         for b in range(B):
