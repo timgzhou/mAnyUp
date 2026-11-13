@@ -8,6 +8,7 @@
 # afterany; a finished run's spare links exit at once). Mail off. Done runs are skipped.
 # KIND=fixed: the fixed-resolution baselines instead (exp.mixres.fixed_configs: every fixed point
 # the paper figure draws; [FAMS="sea mon"] [PATCHES="16"]), same throttle and resources.
+# OVERRIDE="train.stage1_epochs=0": dotted overrides on every MiSTR config (ablation arms).
 #   [KIND=fixed] [TASKS=...] [SEEDS="0"] [SLOTS=12] [PAIRS="16c8 8c4"] [QS="0.25"] [TASK_MAP="pastis=pastis_clean"]
 #   [PREFIX=mxfin] [HOURS_SCALE="pastis=0.6 planteur=0.4 biomassters=0.8 yieldsat_raw=0.4"] [DRY=1]
 #   bash scripts/slurm/mixres_final.sh
@@ -49,6 +50,7 @@ done < <(if [ "${KIND:-mistr}" = fixed ]; then
              --prefix "${PREFIX:-mxfin}" --out checkpoints/configs/final \
              --tasks ${TASKS:-pastis planteur biomassters yieldsat_raw} --seeds ${SEEDS:-0} \
              ${PAIRS:+--pairs $PAIRS} ${QS:+--qs $QS} ${TASK_MAP:+--task_map $TASK_MAP} \
-             ${HOURS_SCALE:+--hours_scale $HOURS_SCALE} 2>/dev/null | grep -E "^${PREFIX:-mxfin}_"
+             ${HOURS_SCALE:+--hours_scale $HOURS_SCALE} ${OVERRIDE:+--override $OVERRIDE} \
+             2>/dev/null | grep -E "^${PREFIX:-mxfin}_"
          fi)
 echo "$n chains, $j jobs queued ($SLOTS at a time)"

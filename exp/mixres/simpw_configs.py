@@ -91,6 +91,8 @@ def main():
     ap.add_argument("--pairs", nargs="*", default=[], help="e.g. 16c8 8c4")
     ap.add_argument("--qs", nargs="*", type=float, default=[])
     ap.add_argument("--task_map", nargs="*", default=[], help="task=other_task")
+    ap.add_argument("--override", nargs="*", default=[],
+                    help="--scratch: dotted key=value applied last (ablation arms)")
     a = ap.parse_args()
     scale = {k: float(v) for k, v in (x.split("=") for x in a.hours_scale)}
     tmap = dict(x.split("=") for x in a.task_map)
@@ -122,6 +124,7 @@ def main():
                                     model=replace(cfg.model, hr_type=False, months_prior=False,
                                                   coarse_head=a.coarse_head),
                                     train=replace(cfg.train, seed=sd, gpu_data=a.gpu_data))
+                        c = apply_overrides(c, a.override) if a.override else c
                         emit(out, c, f"{a.prefix}_{tmap.get(t, t)}_ps{ps}{geo}_qs{q:g}_seed{sd}",
                              links)
                     continue

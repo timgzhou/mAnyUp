@@ -162,6 +162,9 @@ class TrainConfig:
     stage1_epochs: int = 0
     stage1_n: int = 0
     stage1_attn: str = "joint"
+    # stage 1's window scorer: "label" (the location oracle) | "random" (the same number of
+    # windows x every present month at random: crop exposure without the oracle's picks)
+    stage1_scorer: str = "label"
     lr_loss: float = 0.0               # stage 2: + that weight x the loss of the crop-free output
     head_lr: float = 0.0               # > 0: stage 2's learning rate of the head and the readout
     #                                    <key> (exp.mixres.early_exit_probe heads, e.g. distill_4)
@@ -293,6 +296,7 @@ class RunConfig:
             + (f"-ll{self.train.lr_loss:g}" if self.train.lr_loss else "") \
             + (f"-hl{self.train.head_lr:g}" if self.train.head_lr else "") \
             + (f"-s1o{self.train.stage1_epochs}"
+               + {"label": "", "random": "rnd"}[self.train.stage1_scorer]
                + {"joint": "", "cross": "xlr", "cross_hr": "xhr"}[self.train.stage1_attn]
                if self.train.stage1_epochs else "") \
             + (f"-om{self.train.oracle_mix[0]}{self.train.oracle_p:g}a{self.train.oracle_anneal:g}"
@@ -344,6 +348,8 @@ class RunConfig:
         if self.model.attn not in ("joint", "cross", "cross_hr"):
             raise ValueError(f"model.attn {self.model.attn!r}: joint | cross | cross_hr")
         t = self.train
+        if t.stage1_scorer not in ("label", "random"):
+            raise ValueError(f"train.stage1_scorer {t.stage1_scorer!r}: label | random")
         if (t.lr_loss or t.head_lr or self.model.detach_lr) and not t.stage1_epochs:
             raise ValueError("train.lr_loss, train.head_lr, model.detach_lr: stage 2 options")
         if self.model.detach_lr and not t.lr_loss:

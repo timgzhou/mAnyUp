@@ -193,8 +193,9 @@ def set_attn(model, attn: str):
 
 def oracle_selector(cfg: RunConfig, model, example):
     """The selector schedule's stage 1: the location oracle (the legacy oracle_L0_k*_loc runs)
-    at stage1_n windows of the crop grid, every present month."""
-    s = replace(cfg.select, scorer="label", allocator="top", n=cfg.train.stage1_n,
+    at stage1_n windows of the crop grid, every present month (train.stage1_scorer random: the
+    same windows drawn at random)."""
+    s = replace(cfg.select, scorer=cfg.train.stage1_scorer, allocator="top", n=cfg.train.stage1_n,
                 loc_stride=cfg.select.crop_px, quadrant=None, time_scorer=None,
                 time_allocator=None, residual=None, level2=None, route_alpha=None)
     return build_selector(s, model, example)
