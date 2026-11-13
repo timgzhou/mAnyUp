@@ -136,6 +136,18 @@ def val_threshold(model, selector, dl, limit=0) -> bool:
     u = u[torch.randperm(len(u))[:4_000_000]]
     lv = torch.linspace(0, 1, selector.state.LEVELS)
     selector.state.tab_s.copy_(torch.quantile(u, lv).to(selector.state.tab_s.device))
+    if getattr(selector, "budget", False):    # the season budget's table, under the new tab_s
+        v, ratios = [], []
+        for i, batch in enumerate(dl):
+            if limit and i >= limit:
+                break
+            x, ratio = selector.budget_values(Context.from_batch(model, batch))
+            v.append(x.cpu())
+            ratios.append(ratio)
+        v = torch.cat(v)
+        v = v[torch.randperm(len(v))[:4_000_000]] if len(v) else torch.zeros(1)
+        selector.state.tab_x.copy_(torch.quantile(v, lv).to(selector.state.tab_x.device))
+        selector.state.ratio_x.fill_(sum(ratios) / len(ratios))
     return True
 
 
@@ -213,9 +225,17 @@ def run(cfg: RunConfig) -> dict:
         print(f"exit head from {tc.init_exit}")
     bs = tc.batch_size or task.batch_size[16]
     dates = cfg.select.level2 is not None and cfg.select.level2.source == "dates"
-    dl = {s: loader(task, s, bs, tc.num_workers, s == "train", dates,
-                    tc.epoch_samples if s == "train" else 0)
-          for s in ("train", "val", "test")}
+    if tc.gpu_data and dates:
+        raise ValueError("train.gpu_data: not with date crops")
+    if tc.gpu_data:
+        from manyup.mixres.gpu_data import gpu_loader
+        dl = {s: gpu_loader(task, s, bs, tc.num_workers, s == "train",
+                            tc.epoch_samples if s == "train" else 0)
+              for s in ("train", "val", "test")}
+    else:
+        dl = {s: loader(task, s, bs, tc.num_workers, s == "train", dates,
+                        tc.epoch_samples if s == "train" else 0)
+              for s in ("train", "val", "test")}
     b0 = next(iter(dl["val"]))
     example = (b0.ms, b0.ss)
     selector = build_selector_for(task, cfg, model, example)
@@ -390,13 +410,30 @@ def run(cfg: RunConfig) -> dict:
     if not tc.limit_batches:
         torch.save({"config": cfg.to_dict(), "model": best_state["model"],
                     "selector": best_state["selector"]}, f"checkpoints/{name}.pt")
-    _append(Path(f"results/{cfg.task}/mixres{smoke}.csv"), {
-        "job": os.environ.get("SLURM_JOB_ID", ""), "run": name, **flat(cfg.to_dict()),
-        "batch_size": bs, "best_epoch": best_epoch, "hours": round(hours, 2),
-        "test_crops_per_sample": round(test_crops, 1), **cost,
-        **({"test_threshold": thr} if thr else {}),
-        **{f"val_{k}": round(v, 5) for k, v in best_val.items()},
-        **{f"test_{k}": round(v, 5) for k, v in test.items()}})
+    row = {"job": os.environ.get("SLURM_JOB_ID", ""), "run": name, **flat(cfg.to_dict()),
+           "batch_size": bs, "best_epoch": best_epoch, "hours": round(hours, 2)}
+    out = Path(f"results/{cfg.task}/mixres{smoke}.csv")
+    _append(out, {**row, "test_crops_per_sample": round(test_crops, 1), **cost,
+                  **({"test_threshold": thr} if thr else {}),
+                  **{f"val_{k}": round(v, 5) for k, v in best_val.items()},
+                  **{f"test_{k}": round(v, 5) for k, v in test.items()}})
+    if tc.eval_budgets:     # the same model at other budgets: thresholds refit on val each
+        if not isinstance(selector, Quadrant):
+            raise ValueError("train.eval_budgets: select.quadrant only")
+        q0 = selector.cfg
+        for b in tc.eval_budgets.split(","):
+            qs, tx = (float(v) for v in b.split(":"))
+            selector.cfg = replace(q0, q_s=qs, time_extra=tx)
+            thr = "val" if val_threshold(model, selector, dl["val"], tc.limit_batches) else ""
+            t, tcr = evaluate(model, selector, task, dl["test"], tc.limit_batches)
+            c = measure_compute(model, selector, dl[tc.compute_split], tc.compute_batches)
+            print(f"TEST {name} @ q_s {qs} time_extra {tx}: {_brief(t)} | {tcr:.0f} "
+                  f"crops/sample | {c['gmacs']:.2f} GMACs/sample", flush=True)
+            _append(out, {**row, "select.quadrant.q_s": qs, "select.quadrant.time_extra": tx,
+                          "eval_budget": b, "test_crops_per_sample": round(tcr, 1), **c,
+                          **({"test_threshold": thr} if thr else {}),
+                          **{f"test_{k}": round(v, 5) for k, v in t.items()}})
+        selector.cfg = q0
     torch.save({"done": True}, state_path)
     return {"val": best_val, "test": test, "crops": test_crops, "name": name, "cost": cost}
 

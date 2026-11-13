@@ -13,11 +13,13 @@
 # sizes (default the sweep's; "16 14 12 10 8 6 4 2" / "16 14 12 10 8 6 4" for every point
 # plotted), TASKS may include pastis (monthly = OlmoEarth series, as biomassters). NO_FLOPS=1: no
 # GMAC trace job (the traces do not depend on the seed).
-#   [DRY=1] [SEEDS=0] [PS_SEA=..] [PS_MON=..] [NO_FLOPS=1] [TASKS="planteur biomassters yieldsat_raw"] bash scripts/slurm/fixed_sweep.sh
+# EPX=2 (2026-11-12): EPX x the task's epochs (BioMassters 20, YieldSAT 100: epoch-matched with
+# MiSTR's oracle + stage-2 schedule), chains 2 x EPX links; CPUS=8 caps BioMassters' 17.
+#   [DRY=1] [SEEDS=0] [EPX=1] [CPUS=] [PS_SEA=..] [PS_MON=..] [NO_FLOPS=1] [TASKS="planteur biomassters yieldsat_raw"] bash scripts/slurm/fixed_sweep.sh
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export EMAIL=
-EXC=kn117,kn104,kn101,kn001,kn161,kn112,kn140,kn088,kn010
+EXC=kn159,kn153,kn117,kn104,kn101,kn001,kn161,kn112,kn140,kn088,kn010
 sub() {   # sub <job name> <dependency or ""> <cpus> <module + args...> -> prints the job id
   local name=$1 dep=$2 cpus=$3; shift 3
   local cmd=(sbatch --parsable -J "$name" --time=3:00:00 --cpus-per-task=$cpus --exclude=$EXC
@@ -38,15 +40,19 @@ for S in ${SEEDS:-0}; do
 SX=$([ $S = 0 ] || echo _seed$S)                 # run-name / job-name suffix
 for T in ${TASKS:-planteur biomassters yieldsat_raw}; do
   case $T in
-    planteur)     AB=pl; EP=50; CPUS=9 ;;
-    biomassters)  AB=bio; EP=10; CPUS=17 ;;
-    yieldsat_raw) AB=ys; EP=50; CPUS=9 ;;
-    pastis)       AB=pas; EP=50; CPUS=9 ;;
+    planteur)     AB=pl; EP=50; CPUS=8 ;;
+    biomassters)  AB=bio; EP=10; CPUS=${CPUS:-17} ;;
+    yieldsat_raw) AB=ys; EP=50; CPUS=8 ;;
+    pastis)       AB=pas; EP=50; CPUS=8 ;;
+    pastis_clean) AB=pasc; EP=50; CPUS=8 ;;           # (nodata masked: scoping, 2026-11-12)
+    biomassters_clean) AB=bioc; EP=10; CPUS=${CPUS:-17} ;;
   esac
+  EP=$(( EP * ${EPX:-1} ))
   INJ=(exp.upsamplers.finetune_inject --task $T --epochs $EP --selector none --readout native_set)
   for P in ${PS_SEA:-14 12 10 6 2}; do            # seasonal tokens
     L=$(case $P in 2) echo 18 ;; 4|6) echo 8 ;; 16) echo 3 ;; *) echo 4 ;; esac)
     [ $T = biomassters ] && L=$(( (L + 1) / 2 + 1 ))
+    [ -n "${EPX:-}" ] && L=$(( 2 * EPX ))   # (BioMassters / YieldSAT runs took <= 3.2 h at 1x)
     BS=(); [ $P = 2 ] && BS=(--batch_size 8)
     echo "${INJ[*]} --lr_patch $P --num_workers 2 --batch_size 2 --flops 4" >> "$FLOPS"
     PT=$([ $P = 16 ] || echo _lrps$P)
@@ -70,6 +76,7 @@ for T in ${TASKS:-planteur biomassters yieldsat_raw}; do
       PT=$([ $P = 16 ] || echo _lrps$P)
       [ -f checkpoints/inject_fft_${T}_tiny_none_native_set_lrall${PT}_lr0.001_ep${EP}$SX.pt ] && continue
       L=$(case $P in 4) echo 16 ;; 6) echo 8 ;; *) echo 5 ;; esac)
+      [ -n "${EPX:-}" ] && L=$(( 2 * EPX ))   # (BioMassters / YieldSAT runs took <= 3.2 h at 1x)
       ids+=($(chain inj_${AB}_mon_ps$P$SX $L $CPUS "${INJ[@]}" --num_workers 8 --max_hours 2.5 \
               --lr_steps all --lr_patch $P --seed $S))
     fi

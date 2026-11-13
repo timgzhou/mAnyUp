@@ -81,6 +81,25 @@ class QuadrantConfig:
     # > 0: instead of hs_ht / hs_lt, every season whose readout attention at that cell is at
     # least time_thr, always the top-ranked one (each window its own number of seasons)
     time_thr: float = 0.0
+    # season budget (space crop, lowspace skip, mode global): the picked windows' top season plus
+    # time_extra more (window, season) crops per picked window on average, to the picked windows
+    # with the highest spatial uncertainty (time_rank "space": their next season) or to the
+    # (picked window, other season) pairs with the highest readout attention ("weight")
+    time_extra: float = 0.0
+    time_rank: str = "space"
+    # > 0: every (window, used season) pair scored log u_s + joint x log(attention), the pairs
+    # above one global threshold cropped, as many as q_s x the windows (the one-season budget)
+    joint: float = 0.0
+    # one model for a range of budgets: training draws q_s log-uniform in [q_s_lo, q_s_hi] per
+    # batch (q_s_lo > 0), and time_extra uniform in [0, tx_hi] (tx_hi > 0: the season budget);
+    # evaluation uses q_s / time_extra, thresholds refit on val as usual
+    q_s_lo: float = 0.0
+    q_s_hi: float = 0.0
+    tx_hi: float = 0.0
+    # discrete versions: training draws q_s / time_extra uniformly from these comma lists
+    # (e.g. "0.125,0.25,0.5" / "0,0.2,0.4") per batch; "" = off
+    q_s_set: str = ""
+    tx_set: str = ""
 
 
 @dataclass
@@ -168,6 +187,13 @@ class TrainConfig:
     oracle_mix: str = ""               # "" | batch | crop
     oracle_p: float = 1.0
     oracle_anneal: float = 0.5
+    # after training, test at each "q_s:time_extra" of this comma list (select.quadrant only;
+    # thresholds refit on val per budget): one results row each, in the same job
+    eval_budgets: str = ""
+    # composite on the GPU (manyup.mixres.gpu_data): loader workers only read raw frames; the
+    # monthly / season means, normalization and masks run on the GPU (same batches, ~4x less
+    # CPU). Not for date crops (select.level2 source dates)
+    gpu_data: bool = False
 
 
 @dataclass
@@ -213,7 +239,13 @@ class RunConfig:
                    + ("-score" if q.rank == "score" else "-orT" if q.rank == "oracle" else "")
                    + ("-msr" if q.unc == "msr" else "")
                    + ("-og" if q.offgrid else "")
-                   + (f"-tt{q.time_thr:g}" if q.time_thr else ""))
+                   + (f"-tt{q.time_thr:g}" if q.time_thr else "")
+                   + (f"-tx{q.time_extra:g}{q.time_rank[0]}" if q.time_extra else "")
+                   + (f"-jg{q.joint:g}" if q.joint else "")
+                   + (f"-rq{q.q_s_lo:g}-{q.q_s_hi:g}" if q.q_s_lo else "")
+                   + (f"-rx{q.tx_hi:g}" if q.tx_hi else "")
+                   + (f"-rs{q.q_s_set.replace(',', '_')}" if q.q_s_set else "")
+                   + (f"-rt{q.tx_set.replace(',', '_')}" if q.tx_set else ""))
         elif s.time_allocator is None:
             tag = part(s.scorer, s.allocator)
         else:
@@ -245,6 +277,7 @@ class RunConfig:
             + ("-tm" if self.model.time_step == "month" else "") \
             + ("" if self.model.hr_type else "-nht") \
             + ("" if self.model.months_prior else "-npr") \
+            + ("-ch" if self.model.coarse_head else "") \
             + ("-p2" if self.model.second_pass else "") \
             + ("-dl" if self.model.detach_lr else "") \
             + ("-1p" if self.model.one_pass else "") \
@@ -264,6 +297,9 @@ class RunConfig:
     def check(self, task_kind: str):
         """Raise on a composition that cannot run."""
         s = self.select
+        if self.model.coarse_head and (s.level2 or s.residual or self.baseline is not None):
+            raise ValueError("model.coarse_head: not with select.level2 / residual / baseline "
+                             "(they assume the 16 px head)")
         if self.baseline is not None:
             b = self.baseline
             if (b.method not in ("upsample", "tldr", "apt") or b.tokens not in ("seasons", "months")
@@ -311,6 +347,16 @@ class RunConfig:
                     or q.unc not in ("entropy", "msr")
                     or not (0 <= q.q_s <= 1 and 0 <= q.q_t <= 1)):
                 raise ValueError(f"select.quadrant {q}")
+            if q.q_s_lo and (q.random or not 0 < q.q_s_lo < q.q_s_hi <= 1):
+                raise ValueError("select.quadrant q_s_lo: 0 < q_s_lo < q_s_hi <= 1, not random")
+            qset = [float(v) for v in q.q_s_set.split(",") if v]
+            tset = [float(v) for v in q.tx_set.split(",") if v]
+            if (qset and (q.random or q.q_s_lo or not all(0 < v <= 1 for v in qset))
+                    or tset and (q.tx_hi or q.joint or min(tset) < 0)):
+                raise ValueError("select.quadrant q_s_set in (0, 1], not with random / q_s_lo; "
+                                 "tx_set >= 0, not with tx_hi / joint")
+            if q.tx_hi < 0 or (q.tx_hi and q.joint):
+                raise ValueError("select.quadrant tx_hi >= 0, not with joint")
             if s.time_allocator is not None or s.level2 or s.residual:
                 raise ValueError("select.quadrant: no time_allocator / level2 / residual")
             if (self.model.crop_patch or s.crop_px) >= self.model.lr_patch:
@@ -424,9 +470,14 @@ HASHED = {
 LATE_DEFAULTS = {"select.quadrant.hs_ht": "all", "select.quadrant.hs_lt": "one",
                  "select.quadrant.space": "cell", "select.quadrant.rank": "weight",
                  "select.quadrant.unc": "entropy", "select.quadrant.offgrid": False,
-                 "select.quadrant.time_thr": 0.0}
+                 "select.quadrant.time_thr": 0.0, "select.quadrant.time_extra": 0.0,
+                 "select.quadrant.time_rank": "space", "select.quadrant.joint": 0.0,
+                 "select.quadrant.q_s_lo": 0.0, "select.quadrant.q_s_hi": 0.0,
+                 "select.quadrant.tx_hi": 0.0, "select.quadrant.q_s_set": "",
+                 "select.quadrant.tx_set": ""}
 NOT_HASHED = {"train.num_workers", "train.max_hours", "train.limit_batches",
-              "train.compute_batches", "train.compute_split"}
+              "train.compute_batches", "train.compute_split", "train.eval_budgets",
+              "train.gpu_data"}
 
 
 def _defaults() -> dict:

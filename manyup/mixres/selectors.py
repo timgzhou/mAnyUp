@@ -169,17 +169,18 @@ def season_maps(model: MixedResModel, lr_F: torch.Tensor) -> torch.Tensor:
     autocast state."""
     lin = model.head.linear
     NS, gh, gw = lr_F.shape[1:4]
-    C = lin.out_features // LR_PS ** 2
+    hp = getattr(model, "head_px", LR_PS)      # (model.coarse_head: the season patch)
+    C = lin.out_features // hp ** 2
     sh = getattr(model, "season_head", None)
     if sh is not None:                  # model.season_heads: each season slot its own head
         if len(sh) != NS:
             raise ValueError(f"{len(sh)} season heads for {NS} season slots")
-        m = torch.stack([h(lr_F[:, s]) for s, h in enumerate(sh)], 1).view(-1, C, LR_PS, LR_PS)
+        m = torch.stack([h(lr_F[:, s]) for s, h in enumerate(sh)], 1).view(-1, C, hp, hp)
     else:
-        m = lin(lr_F).view(-1, C, LR_PS, LR_PS)
+        m = lin(lr_F).view(-1, C, hp, hp)
     P = model.cfg.lr_patch
-    if P < LR_PS:
-        m = F.avg_pool2d(m, LR_PS // P) if LR_PS % P == 0 else F.adaptive_avg_pool2d(m, P)
+    if P < hp:
+        m = F.avg_pool2d(m, hp // P) if hp % P == 0 else F.adaptive_avg_pool2d(m, P)
     m = rearrange(m, "(b s gh gw) c i j -> (b s) c (gh i) (gw j)", s=NS, gh=gh, gw=gw)
     lo = model.lo           # ps6 / ps10 seasons: the tile padded to whole tokens, cropped back
     return m[..., lo:lo + TILE, lo:lo + TILE] if lo else m
@@ -949,12 +950,25 @@ class QuadrantState(nn.Module):
 
     LEVELS = 101
 
-    def __init__(self, momentum: float = 0.95):
+    def __init__(self, momentum: float = 0.95, budget: bool = False):
         super().__init__()
         self.momentum = momentum
         self.register_buffer("tab_s", torch.zeros(self.LEVELS))
         self.register_buffer("tab_t", torch.zeros(self.LEVELS))
         self.register_buffer("seen", torch.zeros((), dtype=torch.long))
+        if budget:      # the season budget's candidate scores, and candidates per budget unit
+            self.register_buffer("tab_x", torch.zeros(self.LEVELS))
+            self.register_buffer("ratio_x", torch.ones(()))
+            self.register_buffer("seen_x", torch.zeros((), dtype=torch.long))
+
+    @torch.no_grad()
+    def update_x(self, vals, ratio):
+        lv = torch.linspace(0, 1, self.LEVELS, device=vals.device)
+        qx = torch.quantile(vals.float()[:16_000_000], lv)
+        m = 0.0 if int(self.seen_x) == 0 else self.momentum
+        self.tab_x.mul_(m).add_((1 - m) * qx)
+        self.ratio_x.mul_(m).add_((1 - m) * ratio)
+        self.seen_x += 1
 
     @torch.no_grad()
     def update(self, u_s, u_t):
@@ -1006,7 +1020,18 @@ class Quadrant:
         if (self.lo or not self.nested) and (cfg.lowspace == "lr_all" or cfg.space != "crop"):
             raise ValueError("season tokens / crop windows that do not tile the 64 px tile: "
                              "space crop, lowspace skip")
-        self.state = QuadrantState().to(device)
+        self.budget = bool(cfg.time_extra or cfg.joint or cfg.tx_hi or cfg.tx_set)
+        self.q_set = [float(v) for v in cfg.q_s_set.split(",") if v]
+        self.t_set = [float(v) for v in cfg.tx_set.split(",") if v]
+        self.tx = cfg.time_extra    # this batch's time_extra (training draws it under tx_hi)
+        if self.budget and not (cfg.space == "crop" and cfg.lowspace == "skip"
+                                and cfg.mode == "global" and not cfg.offgrid and not cfg.random
+                                and cfg.rank != "oracle" and not cfg.time_thr
+                                and cfg.time_rank in ("space", "weight")
+                                and not (cfg.time_extra and cfg.joint)):
+            raise ValueError("quadrant time_extra / joint: space crop, lowspace skip, mode "
+                             "global, no offgrid / random / oracle rank / time_thr, one of them")
+        self.state = QuadrantState(budget=self.budget).to(device)
         self.scorer = NoScores()                    # (train.py reads selector.scorer)
         self.last = {}
         # oracle mixing (train.oracle_mix; exp.mixres.train sets oracle_p every epoch): while
@@ -1038,6 +1063,50 @@ class Quadrant:
         c = (torch.arange(n_windows, device=device) * cp + cp / 2 - self.frame_lo(cp)
              + self.lo)                                     # centre in the season tokens' frame
         return (c // self.lr_patch).long().clamp(0, gh - 1)
+
+    def budget_candidates(self, u_s, hs, r, up):
+        """The season budget's candidates on the crop grid: (pairs (B, NS, G, G) bool, their
+        scores, the base pairs every arm keeps, the budget's unit count). u_s (B, G, G) crop
+        windows, hs their high-space decision, r (B, NS, gh, gw) the season ranking scores."""
+        q = self.cfg
+        rw = up(r)
+        used = torch.isfinite(rw)
+        aw = up(self.attention)
+        if q.joint:
+            score = u_s.clamp(min=1e-8).log()[:, None] + q.joint * aw.clamp(min=1e-8).log()
+            return used, score, torch.zeros_like(used), float(u_s.numel())
+        top = (rw.argsort(1, descending=True).argsort(1) == 0) & used
+        base = hs[:, None] & top
+        if q.time_rank == "space":          # the next season of the most uncertain windows
+            cand = hs[:, None] & (rw.argsort(1, descending=True).argsort(1) == 1) & used
+            score = u_s[:, None].expand_as(cand)
+        else:                               # any other season, by its attention weight
+            cand = hs[:, None] & used & ~top
+            score = aw
+        return cand, score, base, float(hs.sum())
+
+    def budget_share(self):
+        q = self.cfg
+        want = q.q_s if q.joint else self.tx
+        return min(1.0, want / max(float(self.state.ratio_x), 1e-6))
+
+    @torch.no_grad()
+    def budget_values(self, ctx):
+        """(candidate scores, candidates per budget unit) of one batch under the current spatial
+        threshold (exp.mixres.train val_threshold refits the budget's table on val)."""
+        u_s, u_t, top, r = self.uncertainties(ctx, rank=True)
+        u_s = self.pool(spatial_uncertainty(ctx, self.cfg.unc), self.geo.crop_px)
+        hs = self.high(u_s, self.cfg.q_s, self.state.tab_s)
+        cand, score, _, unit = self.budget_candidates(u_s, hs, r, self._up(u_t))
+        return score[cand].float(), float(cand.sum()) / max(unit, 1.0)
+
+    def _up(self, u_t):
+        f = self.lr_patch // self.geo.crop_px
+        if self.nested:
+            return lambda m: m.repeat_interleave(f, -2).repeat_interleave(f, -1)
+        n_w = -(-TILE // self.geo.crop_px)
+        ci = self.cell_of_window(n_w, u_t.shape[-1], u_t.device)
+        return lambda m: m[..., ci, :][..., ci]
 
     def threshold_values(self, ctx) -> torch.Tensor:
         """The spatial uncertainties the global threshold applies to (exp.mixres.train
@@ -1171,6 +1240,14 @@ class Quadrant:
         qs, qt = q.q_s, q.q_t
         if training and q.random:
             qs, qt = float(torch.rand(()) * 2 * q.q_s), float(torch.rand(()))
+        if training and q.q_s_lo:   # log-uniform in [q_s_lo, q_s_hi]
+            lo, hi = math.log(q.q_s_lo), math.log(q.q_s_hi)
+            qs = math.exp(lo + float(torch.rand(())) * (hi - lo))
+        if training and self.q_set:
+            qs = self.q_set[int(torch.randint(len(self.q_set), ()))]
+        self.tx = (float(torch.rand(())) * q.tx_hi if training and q.tx_hi else q.time_extra)
+        if training and self.t_set:
+            self.tx = self.t_set[int(torch.randint(len(self.t_set), ()))]
         hs, ht = self.high(u_s, qs, self.state.tab_s), self.high(u_t, qt, self.state.tab_t)
         n_oracle = 0.0
         if training and self.oracle_p > 0 and ctx.target is not None:
@@ -1220,7 +1297,20 @@ class Quadrant:
                          "rounds": getattr(self, "rounds", 0) if q.offgrid else 0,
                          "short": getattr(self, "short", 0) if q.offgrid else 0}
             return Selection([plan], None, None, None)
-        if q.space == "crop":       # hs already on the crop grid
+        if self.budget:             # the season budget: (window, season) pairs -> months
+            cand, score, base, unit = self.budget_candidates(u_s, hs, r, up)
+            if training and bool(cand.any()):     # (none: e.g. every window already high)
+                self.state.update_x(score[cand], float(cand.sum()) / max(unit, 1.0))
+            share = self.budget_share()
+            sel = (base | cand & (score >= self.state.threshold(self.state.tab_x, share))
+                   if share > 0 else base)
+            G = sel.shape[-1]
+            sg = ctx.season.clamp(min=0)[:, :, None, None].expand(B, T, G, G)
+            hr = sel.gather(1, sg) & valid[:, :, None, None]
+            hs_c = torch.zeros_like(ht)
+            self.last = {"crops/window": float(sel.sum()) / sel[:, 0].numel(),
+                         "seasons/picked": float(sel.sum()) / max(float(sel.any(1).sum()), 1.0)}
+        elif q.space == "crop":     # hs already on the crop grid
             hr = hs[:, None] & up(ht[:, None] & m_hh | ~ht[:, None] & m_hl)
             hs_c = (F.max_pool2d(hs[:, None].float(), f)[:, 0].bool() if self.nested
                     else None)                                  # (low space: no crop; lr_all)
@@ -1240,6 +1330,8 @@ class Quadrant:
         if q.space == "crop":
             ht = up(ht)
         n = float(hs.numel())
+        if self.budget:
+            return Selection(plans, mask, None, None)
         self.last = {"q_s": qs, "q_t": qt, "oracle": n_oracle,
                      "hs_ht": float((hs & ht).sum()) / n,
                      "hs_lt": float((hs & ~ht).sum()) / n, "ls_ht": float((~hs & ht).sum()) / n}

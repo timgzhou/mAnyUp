@@ -34,6 +34,7 @@ mkdir -p logs
 source env_setup/env_olmo.sh
 
 TAG="$MODULE $*"
+echo "node $(hostname -s) gpu $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1)"
 [ -n "$EMAIL" ] && echo "$TAG" | mail -s "[START job $SLURM_JOB_ID] $SLURM_JOB_NAME" "$EMAIL"
 
 python -u -m "$MODULE" "$@"

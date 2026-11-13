@@ -236,6 +236,18 @@ class Pastis(Task):
                                                 for n in CLASS_NAMES[:19]))
 
 
+class PastisClean(Pastis):
+    """pastis with S2 nodata masked before the monthly mean: whole dates of -10000 (34% of test
+    tiles have one in May) and partial nodata pixels no longer enter the composites; a frame
+    that is mostly nodata is a missing acquisition (MaskInvalid). Same store, folds and labels."""
+    name = "pastis_clean"
+
+    def policies(self):
+        from manyup.data import MaskInvalid
+        month_mean = Pool("month", "mean", window=AGRI_YEAR)
+        return {"S2": MaskInvalid(nodata_below=-100) + month_mean, "S1A": month_mean}
+
+
 class PastisS2(Pastis):
     """PASTIS with Sentinel-2 only: what the PASTIS semantic-segmentation benchmark numbers
     (U-TAE, TSViT, Exchanger) use; `pastis` adds S1A (the PASTIS-R setting)."""
@@ -278,7 +290,9 @@ class Planteur(Task):
     stored_modalities = ("S2", "S1")
     guidance = {"S2": PlanteurDataset.SPEC.modalities["S2"].bands, "S1": ("VV", "VH")}
     rgb = {"S2": S2_RGB}
-    store_name, store_dtypes = "planteur_tile64", {"S2": "uint16", "target": "uint8"}
+    # 4 natives per shard: 16 OOM-killed the build at 64 GB (2026-10-22)
+    store_name, store_dtypes, store_shard = ("planteur_tile64",
+                                             {"S2": "uint16", "target": "uint8"}, 4)
     season = 3
 
     def policies(self):
@@ -354,6 +368,17 @@ class Biomassters(Task):
 
     def meter(self):
         return RegMeter(AGBM_STD)
+
+
+class BiomasstersClean(Biomassters):
+    """biomassters with S2 constant fill masked (MaskInvalid flat): fill dates that frame_valid
+    missed (~6% of frames) become missing months, partial fill (swath edges) drops out of the
+    season composites. Same store and labels."""
+    name = "biomassters_clean"
+
+    def policies(self):
+        from manyup.data import MaskInvalid
+        return {"S1": All(), "S2": MaskInvalid(flat=True)}
 
 
 class _MSE(nn.Module):
@@ -686,8 +711,8 @@ class _LabelSteps:
         return self.meter.compute()
 
 
-TASKS: dict[str, Task] = {t.name: t for t in (Pastis(), PastisS2(), PastisS2Months(), Planteur(), PlanteurS2(),
-                                              Biomassters(), GeoidFlood(), GeoidSeries(),
+TASKS: dict[str, Task] = {t.name: t for t in (Pastis(), PastisClean(), PastisS2(), PastisS2Months(), Planteur(), PlanteurS2(),
+                                              Biomassters(), BiomasstersClean(), GeoidFlood(), GeoidSeries(),
                                               GeoidSeriesFlood(), GeoidSeriesFloodDates(), YieldSatML24(), YieldSatRaw(),
                                               EuroMine(), EuroMine128(), EuroMine256(),
                                               EuroMineSeasonal(), EuroMineQ3())}

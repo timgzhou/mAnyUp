@@ -107,3 +107,70 @@ class PlanteurDataset(MTMMDataset):
                                   pixel_valid=torch.from_numpy(ok))
         return MTMMSample(pid, self.split, out, self._load_target(pid), geo,
                           {"fold": props["Fold"], "island": props["Island"]})
+
+
+# --- fast tile reads (manyup.mixres.gpu_data) ---------------------------------------------------
+FRAME_VALID_CACHE = Path(__file__).resolve().parents[3] / "cache" / "planteur_frame_valid.npz"
+
+
+def _ok(m: str, x: np.ndarray) -> np.ndarray:
+    """(T, H, W) the pixels with an observation, as _load decides them."""
+    return (x > 0).all(1) if m == "S1" else (x != 0).any(1)
+
+
+def build_frame_valid(root: str | Path = DEFAULT_ROOT, out: Path = FRAME_VALID_CACHE) -> Path:
+    """Every native patch's per-frame validity ("any valid pixel in the PATCH", as _load) for
+    S2 and S1, so a tile can be read without its whole patch (~0.7 MB)."""
+    root = Path(root)
+    feats = json.load(open(root / "metadata.geojson"))["features"]
+    arrs = {}
+    for f in feats:
+        pid = str(f["properties"]["ID_PATCH"])
+        for m in ("S2", "S1"):
+            x = np.load(root / f"DATA_{m}" / f"{m}_{pid}.npy", mmap_mode="r")
+            arrs[f"{pid}/{m}"] = _ok(m, np.asarray(x)).reshape(x.shape[0], -1).any(1)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(out, **arrs)
+    return out
+
+
+def _tile_fast(self: PlanteurDataset, i: int) -> MTMMSample:
+    """self[i] under All() for every modality, without validation: the per-tile work (S1 dB,
+    masks) on the tile's window only, frame validity from the precomputed cache, geometry
+    cached: the same sample."""
+    if not hasattr(self, "_fv"):
+        if not FRAME_VALID_CACHE.exists():
+            raise FileNotFoundError(f"{FRAME_VALID_CACHE}: run planteur.build_frame_valid()")
+        z = np.load(FRAME_VALID_CACHE)
+        self._fv = {k: z[k] for k in z.files}
+        self._geo = {}
+    pid, off = self._index[i]
+    row, col = off if off is not None else (0, 0)
+    t = self.tiling.size if self.tiling is not None else self.SPEC.native_shape[0]
+    if pid not in self._geo:
+        self._geo[pid] = self._geometry(pid)
+    geo = self._geo[pid].crop(row, col, t, t)
+    props = self._meta[pid]
+    out = {}
+    for m in self.modalities:
+        dates = props[f"dates-{m}"]
+        days = [yyyymmdd_to_days(dates[k]) for k in sorted(dates, key=int)]
+        # (a sequential read of the whole file, then the window: on Lustre ~4x faster than a
+        # memory-mapped window's many small strided reads, 77 vs 315 ms per tile cold)
+        x = np.ascontiguousarray(np.load(self.root / f"DATA_{m}" / f"{m}_{pid}.npy")
+                                 [:, :, row:row + t, col:col + t])
+        ok = _ok(m, x)
+        if m == "S1":
+            x = np.where(ok[:, None], 10 * np.log10(np.maximum(x, 1e-10)), DB_FLOOR)
+        out[m] = ModalityData(torch.from_numpy(x.astype(np.float32)),
+                              self.SPEC.modalities[m].bands, TimeAxis.instants(days),
+                              torch.from_numpy(self._fv[f"{pid}/{m}"].copy()), geo,
+                              pixel_valid=torch.from_numpy(ok))
+    tgt = np.load(self.root / "ANNOTATIONS" / f"TARGET_{pid}.npy", mmap_mode="r")
+    target = torch.from_numpy(np.array(tgt[0, row:row + t, col:col + t]).astype(np.int64))
+    sid = Tiling.tile_id(pid, row, col) if off is not None else pid
+    return MTMMSample(sid, self.split, out, target, geo,
+                      {"fold": props["Fold"], "island": props["Island"]})
+
+
+PlanteurDataset.tile_fast = _tile_fast

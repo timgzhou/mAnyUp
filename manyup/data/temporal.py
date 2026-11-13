@@ -127,6 +127,51 @@ class MaxFrames(TemporalPolicy):
         return md.select_frames(torch.linspace(0, md.num_frames - 1, self.n).round().long())
 
 
+class MaskInvalid(TemporalPolicy):
+    """Mark bad pixels invalid, and frames that are mostly bad, before any reduction.
+
+    nodata_below: a pixel with any band below this is nodata (PASTIS S2 stores whole dates of
+      -10000, which a plain monthly mean would average in).
+    flat: a pixel whose every band equals its right and lower neighbours' is constant fill, not
+      image (BioMassters S2 swath edges and fill dates, many marked valid).
+    frame_frac: a frame with more than this share of bad pixels is invalid as a whole (as a
+      missing acquisition is); otherwise only its bad pixels are, which drops them from every
+      later mean (Pool, GroupSteps). Pixels never change value here: a single frame that stays
+      valid keeps its partial fill.
+    """
+
+    def __init__(self, nodata_below: float | None = None, flat: bool = False,
+                 frame_frac: float = 0.5):
+        if nodata_below is None and not flat:
+            raise ValueError("MaskInvalid: nothing to mask")
+        self.nodata_below, self.flat, self.frame_frac = nodata_below, flat, frame_frac
+        self.key = ("mask" + (f"-lt{nodata_below:g}" if nodata_below is not None else "")
+                    + ("-flat" if flat else "") + f"-f{frame_frac:g}")
+
+    def bad(self, md: ModalityData) -> torch.Tensor:
+        """(T, H, W) bool: nodata or constant-fill pixels."""
+        x = md.data
+        T, C, H, W = x.shape
+        bad = torch.zeros((T, H, W), dtype=torch.bool)
+        if self.nodata_below is not None:
+            bad |= (x.float() < self.nodata_below).any(1)
+        if self.flat and H > 1 and W > 1:
+            eq_x = (x[..., :, 1:] == x[..., :, :-1]).all(1)                   # (T, H, W - 1)
+            eq_y = (x[..., 1:, :] == x[..., :-1, :]).all(1)                   # (T, H - 1, W)
+            both = eq_x[:, :-1, :] & eq_y[:, :, :-1]                          # (T, H-1, W-1)
+            flat = torch.zeros_like(bad)
+            flat[:, :-1, :-1] |= both
+            flat[:, 1:, 1:] |= both                 # (the edge row / column of a fill region)
+            bad |= flat
+        return bad
+
+    def _apply(self, md, spec):
+        bad = self.bad(md)
+        pv = ~bad if md.pixel_valid is None else (md.pixel_valid.bool() & ~bad)
+        fv = md.frame_valid & (bad.float().mean((1, 2)) <= self.frame_frac)
+        return replace(md, frame_valid=fv, pixel_valid=pv)
+
+
 class Pool(TemporalPolicy):
     """Reduce frames into calendar months.
 

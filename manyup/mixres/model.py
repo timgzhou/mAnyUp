@@ -63,6 +63,10 @@ class ModelConfig:
     time_step: str = "slot"
     hr_type: bool = True        # False: the crop tokens' learned embedding stays at zero
     months_prior: bool = True   # the readout's log(present months) prior on a season token
+    # the head writes a lr_patch x lr_patch map per token (the season token's own footprint;
+    # finer tokens area-pool it) instead of 16 x 16 (False; uneven adaptive pooling for season
+    # patches that do not divide 16: 14, 12, 10, 6)
+    coarse_head: bool = False
     # the crop tokens' own copy of the blocks and final norm, for attn cross / cross_hr, starting
     # from the encoder's weights at stage 2: twice the parameters, the same compute
     second_pass: bool = False
@@ -151,7 +155,8 @@ class MixedResModel(nn.Module):
         self.mix.detach_lr = cfg.detach_lr
         D = encoder.embedding_size
         # the head writes a head_px x head_px map per token: 16, or a ps32 token's own 32
-        self.head_px = max(LR_PS, cfg.lr_patch)
+        # (coarse_head: the season token's own patch)
+        self.head_px = cfg.lr_patch if cfg.coarse_head else max(LR_PS, cfg.lr_patch)
         self.head = Pa2PxHead(task.reduction, D, task.num_outputs, self.head_px)
         # ps6 seasons cover the tile padded to 66 px (MixedResOE.embed): the readout works on
         # 2 px cells of that frame, crops placed lo px in, the map cropped back to the tile
