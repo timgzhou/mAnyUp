@@ -25,7 +25,7 @@ from torch import nn
 
 from exp.bench.flop_trace import add_macs
 from manyup.data.guidance import S2_RGB, GuidanceSpec, percentile_per_image
-from manyup.mixres.baselines.base import BaselineModel, rgb_frames
+from manyup.mistr.baselines.base import BaselineModel, rgb_frames
 from manyup.upsamplers import JBU, AnyUp
 
 FIT_STEPS = 50              # upstream: updates 0 .. 50 of its loop

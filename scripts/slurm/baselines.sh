@@ -29,7 +29,7 @@ sub() {   # sub <job name> <dependency or ""> <module> <args...> -> prints the j
 chain() {  # chain <name> <links> <dependency or ""> <overrides...> -> last job id
   local name=$1 links=$2 dep=$3 id i; shift 3
   for i in $(seq 1 "$links"); do
-    id=$(sub "bl_${name}_$i" "$dep" exp.mixres.train train.max_hours=2.5 "$@"); dep="afterany:$id"
+    id=$(sub "bl_${name}_$i" "$dep" exp.mistr.train train.max_hours=2.5 "$@"); dep="afterany:$id"
   done
   echo "$id"
 }

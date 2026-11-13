@@ -1,4 +1,4 @@
-"""manyup.inject: the mixed-resolution OlmoEarth pass reproduces OlmoEarth where it should."""
+"""manyup.mistr.encoder: the mixed-resolution OlmoEarth pass reproduces OlmoEarth where it should."""
 import pytest
 import torch
 
@@ -12,7 +12,7 @@ def _setup():
     from olmoearth_pretrain.datatypes import MaskedOlmoEarthSample, MaskValue
     from exp.common.config import MODEL_SIZE_TO_ID
     from manyup.encoders.olmoearth import OlmoEarthEncoder, OlmoEarthInput, _to_device
-    from manyup.inject import MixedResOE
+    from manyup.mistr.encoder import MixedResOE
 
     enc = OlmoEarthEncoder(MODEL_SIZE_TO_ID["tiny"], OlmoEarthInput({"S1": "sentinel1"}),
                            16, 64, name="tiny").cuda().eval()
@@ -173,7 +173,7 @@ def _cellattn_inputs(B=2, NS=4, D=16):
 @torch.no_grad()
 def test_tail_multi_equals_tail_on_the_union_of_crop_sets():
     from manyup.encoders.olmoearth import crop_patches
-    from manyup.inject import Packed
+    from manyup.mistr.encoder import Packed
     _, mix, sample = _setup()
     b, t, y, x = (torch.tensor(v, device="cuda") for v in ([0, 1, 0, 1], [0, 1, 3, 2],
                                                          [0, 5, 9, 1], [1, 5, 2, 7]))
@@ -193,7 +193,7 @@ def test_tail_multi_equals_tail_on_the_union_of_crop_sets():
 
 
 def test_within_places_a_step_inside_its_parent_step():
-    from manyup.mixres.data import within
+    from manyup.mistr.data_cpu import within
     ts, te = torch.tensor([[0, 31, 61]]), torch.tensor([[30, 60, 91]])      # 3 months
     f = within(ts, te, torch.tensor([[0]]), torch.tensor([[91]]), torch.zeros(1, 3, dtype=torch.long))
     assert f[0, 0] < -0.3 and abs(f[0, 1]) < 0.02 and f[0, 2] > 0.3       # early / mid / late
@@ -251,7 +251,7 @@ def test_native_set_readout_footprints():
     their footprint, each cell getting its 4x4 px part of the crop's head map pooled to the
     footprint size."""
     import torch.nn.functional as F
-    from manyup.mixres.decoder import NativeSetReadout
+    from manyup.mistr.decoder import NativeSetReadout
     g = torch.Generator().manual_seed(4)
     B, NS, h, T, D, C = 1, 2, 4, 4, 8, 2
     lin = torch.nn.Linear(D, C * 16 * 16)
@@ -286,7 +286,7 @@ def test_native_set_leave_one_out_equals_rerunning_without_the_crop():
     """--joint's in-context value: removing crop j's weight from its cell's softmax pool,
     (out - w_j L_j) / (1 - w_j), equals the readout re-run without crop j."""
     from einops import rearrange
-    from manyup.mixres.decoder import NativeSetReadout
+    from manyup.mistr.decoder import NativeSetReadout
     g = torch.Generator().manual_seed(5)
     B, NS, h, T, D, C = 2, 4, 4, 6, 8, 3
     lin = torch.nn.Linear(D, C * 16 * 16)
@@ -346,7 +346,7 @@ def test_native_set_offgrid_matches_grid():
     pool exactly; an off-grid crop only changes the pixels it covers."""
     import torch
     from torch import nn
-    from manyup.mixres.decoder import NativeSetReadout
+    from manyup.mistr.decoder import NativeSetReadout
     torch.manual_seed(0)
     B, NS, D, C, N = 2, 4, 8, 3, 40
     ro = NativeSetReadout(D)
@@ -379,7 +379,7 @@ def test_native_set_ps16_window_matches_grid():
     footprint on the grid (hr_size 4)."""
     import torch
     from torch import nn
-    from manyup.mixres.decoder import NativeSetReadout
+    from manyup.mistr.decoder import NativeSetReadout
     torch.manual_seed(1)
     B, NS, D, C, N = 2, 4, 8, 3, 30
     ro = NativeSetReadout(D)

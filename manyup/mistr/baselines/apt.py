@@ -25,11 +25,11 @@ import torch.nn.functional as F
 from torch import nn
 
 from manyup.encoders.olmoearth import _pad_space, _spatial_size, crop_patches
-from manyup.inject import Packed
-from manyup.mixres.baselines.base import BaselineModel, frame_side, rgb_frames
-from manyup.mixres.model import Out
-from manyup.mixres.plan import LOOKUP_PS, Plan
-from manyup.mixres.selectors import Selection
+from manyup.mistr.encoder import Packed
+from manyup.mistr.baselines.base import BaselineModel, frame_side, rgb_frames
+from manyup.mistr.model import Out
+from manyup.mistr.windows import LOOKUP_PS, Plan
+from manyup.mistr.selection import Selection
 
 BINS = 512                  # upstream's compute_patch_entropy_vectorized
 LUMA = (0.2989, 0.5870, 0.1140)

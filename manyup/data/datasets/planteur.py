@@ -109,7 +109,7 @@ class PlanteurDataset(MTMMDataset):
                           {"fold": props["Fold"], "island": props["Island"]})
 
 
-# --- fast tile reads (manyup.mixres.gpu_data) ---------------------------------------------------
+# --- fast tile reads (manyup.mistr.data) ---------------------------------------------------
 FRAME_VALID_CACHE = Path(__file__).resolve().parents[3] / "cache" / "planteur_frame_valid.npz"
 
 

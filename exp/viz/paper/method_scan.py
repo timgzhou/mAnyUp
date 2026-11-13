@@ -23,10 +23,10 @@ import torch.nn.functional as F  # noqa: E402
 from torch import nn  # noqa: E402
 
 from exp.common.tasks import TASKS  # noqa: E402
-from manyup.mixres import MixedResModel  # noqa: E402
-from manyup.mixres.config import RunConfig, from_dict  # noqa: E402
-from manyup.mixres.data import loader  # noqa: E402
-from manyup.mixres.selectors import Context, build_selector, spatial_uncertainty  # noqa: E402
+from manyup.mistr import MixedResModel  # noqa: E402
+from manyup.mistr.config import RunConfig, from_dict  # noqa: E402
+from manyup.mistr.data_cpu import loader  # noqa: E402
+from manyup.mistr.selection import Context, build_selector, spatial_uncertainty  # noqa: E402
 
 OUT = Path("figures/paper/method")
 RUNS = {

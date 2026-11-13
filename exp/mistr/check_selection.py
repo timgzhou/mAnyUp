@@ -1,6 +1,6 @@
 """The window selector's alternative signals (select.quadrant where / when, the appendix's
 selection comparisons) do what they say, on the reference models and batches of
-exp.mixres.record_reference (MiSTR S16+S8 / S8+S4, seeded weights):
+exp.mistr.record_reference (MiSTR S16+S8 / S8+S4, seeded weights):
 
     where random / grid / oracle   exactly round(q x windows) windows per sample; oracle: no
                                    unpicked window has a higher coarse label loss than a picked one
@@ -9,11 +9,11 @@ exp.mixres.record_reference (MiSTR S16+S8 / S8+S4, seeded weights):
     when all                       each picked window gets every present month
     time_extra 0.2                 ~1.2 steps per picked window (within 0.1)
 
-    python -m exp.mixres.check_selection [--tasks pastis biomassters]
+    python -m exp.mistr.check_selection [--tasks pastis biomassters]
 
 Not bit-exact ACROSS processes: bf16 matmuls land in one of two rounding states per process
 (cuBLAS kernel choice, 2026-11-13), which flips near-tied window picks. To compare two code
-versions, record and check in one process: exp.mixres.compare_with_tag.
+versions, record and check in one process: exp.mistr.compare_with_tag.
 """
 import argparse
 import sys
@@ -22,12 +22,12 @@ from dataclasses import replace
 import torch
 
 from exp.common.tasks import TASKS
-from exp.mixres.check_reference import translate
-from exp.mixres.record_reference import OUT, to
-from exp.mixres.train import val_threshold
-from manyup.mixres.baselines import build_model
-from manyup.mixres.config import RunConfig, from_dict
-from manyup.mixres.selectors import (Context, WindowSelector, pixel_entropy, pixel_label_loss,
+from exp.mistr.check_reference import translate
+from exp.mistr.record_reference import OUT, to
+from exp.mistr.train import val_threshold
+from manyup.mistr.baselines import build_model
+from manyup.mistr.config import RunConfig, from_dict
+from manyup.mistr.selection import (Context, WindowSelector, pixel_entropy, pixel_label_loss,
                                      season_maps)
 
 

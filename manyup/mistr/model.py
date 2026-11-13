@@ -1,7 +1,7 @@
 """The MiSTR model: tokenize -> encode -> decode, one encoder for every patch size.
 
     out0 = model.uniform(ms, ss, season, present)          coarse tokens only (the coarse pass)
-    plan = selector(..., out0, ...)                        manyup.mixres.plan.Plan
+    plan = selector(..., out0, ...)                        manyup.mistr.windows.Plan
     out  = model(ms, ss, season, present, plan)            coarse tokens + the plan's windows
 
 Submodule names (mix, head, readout) match the legacy finetune_inject.InjectFT, so its
@@ -18,9 +18,9 @@ from exp.common.heads import Pa2PxHead
 from exp.common.tasks import Task
 from manyup.encoders.olmoearth import OlmoEarthEncoder, OlmoEarthInput, _to_device, crop_patches
 from manyup.encoders.prithvi import MODELS as PRITHVI, PrithviOE
-from manyup.inject import MixedResOE, Packed
-from manyup.mixres.decoder import NativeSetReadout
-from manyup.mixres.plan import LOOKUP_PS, TILE, Plan
+from manyup.mistr.encoder import MixedResOE, Packed
+from manyup.mistr.decoder import NativeSetReadout
+from manyup.mistr.windows import LOOKUP_PS, TILE, Plan
 
 LR_PS = 16          # the head maps a token to a 16 x 16 px block (finer tokens: area-pooled)
 # ModelConfig fields kept for the run names until the rename, archived at these values
@@ -45,7 +45,7 @@ class ModelConfig:
     # weights are loaded) giving each season token's OWN map (selectors.season_maps): what the
     # selectors and the per-season loss (train.season_loss) read; the readout keeps the shared
     season_heads: int = 0
-    # who attends to whom once crops join (manyup.inject.MixedResOE attn): "joint" one sequence
+    # who attends to whom once crops join (manyup.mistr.encoder.MixedResOE attn): "joint" one sequence
     # per sample; "cross" crop tokens read only the season tokens; "cross_hr" + every crop
     # token of the sample. In both cross modes the season tokens never read crops, so inference
     # reuses the crop-free pass and pays for the crop tokens alone

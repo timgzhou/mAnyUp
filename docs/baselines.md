@@ -1,7 +1,7 @@
 # Baselines
 
 MiSTR against published methods, compute-controlled, on PASTIS and BioMassters. Code:
-`manyup/mixres/baselines/`, `exp/baselines/`; launcher: `scripts/slurm/baselines.sh`; figure:
+`manyup/mistr/baselines/`, `exp/baselines/`; launcher: `scripts/slurm/baselines.sh`; figure:
 `python -m exp.viz.baselines_tradeoff`. Upstream code is cloned into the gitignored `references/`:
 
 | method | repository | commit |
@@ -11,7 +11,7 @@ MiSTR against published methods, compute-controlled, on PASTIS and BioMassters. 
 | vid-TLDR (CVPR 2024) | https://github.com/mlvlab/vid-TLDR | 4a89723 |
 | APT (ICLR 2026) | https://github.com/rccchoudhury/apt | 707337e |
 
-Every baseline is `RunConfig.baseline` + a model subclass, so `exp.mixres.train` gives it the same
+Every baseline is `RunConfig.baseline` + a model subclass, so `exp.mistr.train` gives it the same
 training, resume, test and MAC tracing as MiSTR. `python -u -m exp.baselines.check` compares each
 against upstream's code and against the fixed checkpoint it must reduce to.
 

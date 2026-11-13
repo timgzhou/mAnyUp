@@ -40,7 +40,7 @@ from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
 from exp.common.tasks import TASKS  # noqa: E402
 from exp.viz.paper.method_scan import OUT, RUNS, build, run_batch  # noqa: E402
 from manyup.data.temporal import All  # noqa: E402
-from manyup.mixres.data import Collate, Paired  # noqa: E402
+from manyup.mistr.data_cpu import Collate, Paired  # noqa: E402
 
 MONTHS = ("Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep")
 SEASONS = ("Oct-Dec", "Jan-Mar", "Apr-Jun", "Jul-Sep")

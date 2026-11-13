@@ -1,4 +1,4 @@
-"""The loader's temporal compositing as one batched GPU step, for exp.mixres.bench_speed's
+"""The loader's temporal compositing as one batched GPU step, for exp.mistr.bench_speed's
 throughput: every arm starts from the raw acquisitions, as a deployed model would (composites are
 not stored anywhere), and pays for what it uses
 

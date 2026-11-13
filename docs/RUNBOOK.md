@@ -306,8 +306,8 @@ GMACs (exp.bench.oracle_flops), the base-model sweep.
 ## EuroMineNet: annual mine footprints, a label per year
 
 Code: `manyup/data/datasets/euromine.py`, `exp/euromine/prepare.py`, `exp/common/tasks.py`
-(`euromine`), `exp/common/metrics.py` (`StepMeter`), `manyup/mixres/steps.py`, per-step decode in
-`manyup/mixres/model.py` · Launchers: `scripts/slurm/euromine/{fetch,mixres}.sh` · Tests:
+(`euromine`), `exp/common/metrics.py` (`StepMeter`), `manyup/mistr/steps.py`, per-step decode in
+`manyup/mistr/model.py` · Launchers: `scripts/slurm/euromine/{fetch,mixres}.sh` · Tests:
 `tests/test_euromine.py`
 
 EuroMineNet (Yu et al. 2025, arXiv 2510.14661, <https://doi.org/10.14278/rodare.4656>): 133 EU

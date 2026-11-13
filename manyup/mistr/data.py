@@ -1,4 +1,4 @@
-"""manyup.mixres.data's batches, composited on the GPU (train.gpu_data).
+"""manyup.mistr.data_cpu's batches, composited on the GPU (train.gpu_data).
 
 The CPU loader pools every tile's raw acquisitions into monthly composites, groups those into
 seasons and normalizes both, again every epoch: ~130 ms of CPU per sample, so 8 workers feed a
@@ -10,7 +10,7 @@ season bounds, timestamps, season index, frac, the target); the pixel work runs 
     MaskInvalid -> monthly masked mean (Pool) or the frames as they are (All) -> seasons
     (GroupSteps) -> OlmoEarth normalization + imputation -> masks -> Batch
 
-Same semantics as the CPU path (exp.mixres.check_gpu_data compares the two): a frame belongs to
+Same semantics as the CPU path (exp.mistr.check_gpu_data compares the two): a frame belongs to
 the month its interval starts in; invalid frames and pixels never enter a mean, a slot with
 none is 0 and invalid; a month is valid if any pixel is, a season if any of its months is.
 Floating point differs only in summation order and fp32 vs float64 normalization (below bf16
@@ -28,7 +28,7 @@ from exp.common.tasks import Task
 from manyup.data import All, GroupSteps
 from manyup.data.temporal import Compose, MaskInvalid, Pool
 from manyup.encoders.olmoearth import OlmoEarthInput, _timestamps
-from manyup.mixres.data import Batch, within
+from manyup.mistr.data_cpu import Batch, within
 from manyup.seasonal import season_index
 
 
@@ -167,7 +167,7 @@ class RawCollate:
 
 
 class GPUComposer:
-    """RawBatch (on the GPU) -> manyup.mixres.data.Batch."""
+    """RawBatch (on the GPU) -> manyup.mistr.data_cpu.Batch."""
 
     def __init__(self, task: Task, group: int, parts: dict):
         m, imp = task.olmoearth.modalities, task.olmoearth.impute
@@ -287,7 +287,7 @@ class GPULoader:
 
 def gpu_loader(task: Task, split: str, batch_size: int, num_workers: int, shuffle: bool,
                epoch_samples: int = 0) -> GPULoader:
-    """As manyup.mixres.data.loader (no date crops), composited on the GPU."""
+    """As manyup.mistr.data_cpu.loader (no date crops), composited on the GPU."""
     # (raw batches are many large tensors: fd passing runs out of descriptors at 8 workers)
     torch.multiprocessing.set_sharing_strategy("file_system")
     ds = RawPaired(task, split)

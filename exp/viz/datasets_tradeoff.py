@@ -14,7 +14,7 @@ axis; RMSE axes inverted so up is better everywhere. Two figures:
 each other, season tokens never read crops; ATTN=cross_hr in the launcher, the PASTIS "ours")
 
 --x mem / speed (--attn cross_hr, the segmentation figure only): the x axis is the inference peak
-memory or throughput measured by exp.mixres.bench_speed on one GPU (results/<task>/mixres_speed.csv,
+memory or throughput measured by exp.mistr.bench_speed on one GPU (results/<task>/mixres_speed.csv,
 fixed_speed.csv) instead of GMACs -> figures/datasets_tradeoff_seg_xhr_{mem,speed}.png
 """
 import argparse
@@ -31,7 +31,7 @@ import pandas as pd  # noqa: E402
 
 from exp.viz import res_pairs_tradeoff as rp  # noqa: E402
 from exp.viz.spacetime_tradeoff import BASE_COL, PAIR, QUAD_COL, XHR, pair_name  # noqa: E402
-from manyup.mixres.config import RunConfig, apply_overrides  # noqa: E402
+from manyup.mistr.config import RunConfig, apply_overrides  # noqa: E402
 
 SEG = [   # task, title, y label, lower is better
     ("pastis", "PASTIS (crop types)", "test mIoU", False),
@@ -64,7 +64,7 @@ K = 1.0     # marker / line / font scale of the panels (the paper figure: smalle
 LABEL_PS = None     # True: only each curve's two end points labelled (the paper figure); None: all
 JOIN = True         # MiSTR's q_s points joined by a line (the paper figure: lone stars)
 LABEL_PT = None     # point label size in pt (the paper figure); None: scaled by K
-XM = "gmacs"        # the x axis: GMACs, or a measured column of exp.mixres.bench_speed (main --x)
+XM = "gmacs"        # the x axis: GMACs, or a measured column of exp.mistr.bench_speed (main --x)
 X_COL = {"mem": "peak_mem_gb", "speed": "samples_per_s"}
 X_LABEL = {"gmacs": "GMACs per sample", "mem": "peak memory (GB)",
            "speed": "throughput (samples/s)"}
@@ -75,7 +75,7 @@ def rows(task):
 
 
 def test_cost(r, base):
-    """GMACs per sample at the run's TEST crop count. exp.mixres.train traces GMACs on the first
+    """GMACs per sample at the run's TEST crop count. exp.mistr.train traces GMACs on the first
     val batches, where an adaptive (global-threshold) selector crops a different share than over
     the test split (euromine: more, biomassters: fewer); the fixed-n controls crop the same
     everywhere. Cost = the crop-free pass (base: the fixed model at that patch size) + the run's
@@ -87,7 +87,7 @@ def test_cost(r, base):
 
 
 def measured(task, kind):
-    """exp.mixres.bench_speed's rows (kind: mixres / fixed), the last per key, or None."""
+    """exp.mistr.bench_speed's rows (kind: mixres / fixed), the last per key, or None."""
     f = Path(f"results/{task}/{kind}_speed.csv")
     if not f.exists():
         return None

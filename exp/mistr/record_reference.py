@@ -9,13 +9,13 @@ the final recipe) it saves, self-contained, so a renamed code base can reload th
                                               windows, crops, GMACs, one training-mode loss, the
                                               stage-1 picks (oracle, random)
 
-    python -m exp.mixres.record_reference [--tasks ...] [--batches 2]
+    python -m exp.mistr.record_reference [--tasks ...] [--batches 2]
 
 Weights are saved rather than re-derived from a seed: removing a module changes the RNG order.
 
 Not bit-exact ACROSS processes: bf16 matmuls land in one of two rounding states per process
 (cuBLAS kernel choice, 2026-11-13), which flips near-tied window picks. To compare two code
-versions, record and check in one process: exp.mixres.compare_with_tag.
+versions, record and check in one process: exp.mistr.compare_with_tag.
 """
 import argparse
 import json
@@ -25,12 +25,12 @@ from pathlib import Path
 import torch
 
 from exp.common.tasks import TASKS
-from exp.mixres.train import measure_compute, oracle_selector, set_attn, step, val_threshold
-from manyup.mixres.baselines import build_model, build_selector_for
-from manyup.mixres.config import RunConfig, from_dict
-from manyup.mixres.data import Batch
-from manyup.mixres.gpu_data import gpu_loader
-from manyup.mixres.selectors import Context
+from exp.mistr.train import measure_compute, oracle_selector, set_attn, step, val_threshold
+from manyup.mistr.baselines import build_model, build_selector_for
+from manyup.mistr.config import RunConfig, from_dict
+from manyup.mistr.data_cpu import Batch
+from manyup.mistr.data import gpu_loader
+from manyup.mistr.selection import Context
 
 OUT = Path("checkpoints/reference")
 FINAL = Path("checkpoints/configs/final")

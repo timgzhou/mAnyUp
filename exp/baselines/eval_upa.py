@@ -1,4 +1,4 @@
-"""Upsample Anything at test time: the head of the best-val bilinear run (exp.mixres.train) on the
+"""Upsample Anything at test time: the head of the best-val bilinear run (exp.mistr.train) on the
 same fixed model, valid because both outputs are convex combinations of the same tokens, kernels
 fitted per test frame (~6 frames/s on an L40S, so the test set is split over jobs):
 
@@ -20,11 +20,11 @@ import pandas as pd  # noqa: E402
 import torch  # noqa: E402
 
 from exp.common.tasks import TASKS  # noqa: E402
-from exp.mixres.train import _append, flat, measure_compute, step  # noqa: E402
-from manyup.mixres import load_legacy  # noqa: E402
-from manyup.mixres.baselines import build_model, build_selector_for  # noqa: E402
-from manyup.mixres.config import RunConfig, from_dict  # noqa: E402
-from manyup.mixres.data import loader  # noqa: E402
+from exp.mistr.train import _append, flat, measure_compute, step  # noqa: E402
+from manyup.mistr import load_legacy  # noqa: E402
+from manyup.mistr.baselines import build_model, build_selector_for  # noqa: E402
+from manyup.mistr.config import RunConfig, from_dict  # noqa: E402
+from manyup.mistr.data_cpu import loader  # noqa: E402
 
 
 def best_bilinear(task, patch: int, tokens: str, seed: int) -> str:

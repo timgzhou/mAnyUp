@@ -1,6 +1,6 @@
 """Configs of the fixed-resolution baselines for the final round (2026-11-12): every fixed point
 the paper figure draws (exp.viz.datasets_tradeoff: seasonal ps16-4, monthly ps16-6; YieldSAT
-without seasonal ps4), trained by exp.mixres.train (RunConfig.fixed) with the final MiSTR's
+without seasonal ps4), trained by exp.mistr.train (RunConfig.fixed) with the final MiSTR's
 model and schedule minus the crops: coarse head, no months prior, train.gpu_data, MiSTR's
 epochs (100; BioMassters 20). Writes one JSON per run and prints
 "<job name> <links> <config path> <run name> <done 0/1>" lines for scripts/slurm/mixres_final.sh
@@ -9,7 +9,7 @@ epochs (100; BioMassters 20). Writes one JSON per run and prints
 Chains are sized from the legacy run's hours (results/<task>/inject_fft.csv, its epochs) x the
 epoch ratio x --hours_scale.
 
-    python -m exp.mixres.fixed_configs [--tasks ...] [--seeds 0] [--hours_scale pastis=0.8 ...]
+    python -m exp.mistr.fixed_configs [--tasks ...] [--seeds 0] [--hours_scale pastis=0.8 ...]
 """
 import argparse
 import json
@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from manyup.mixres.config import RunConfig
-from manyup.mixres.model import ModelConfig
-from manyup.mixres.config import TrainConfig
+from manyup.mistr.config import RunConfig
+from manyup.mistr.model import ModelConfig
+from manyup.mistr.config import TrainConfig
 
 SEASONAL = (16, 14, 12, 10, 8, 6, 4)
 MONTHLY = (16, 14, 12, 10, 8, 6)

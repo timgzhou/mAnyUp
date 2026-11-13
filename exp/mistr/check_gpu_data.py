@@ -1,8 +1,8 @@
-"""train.gpu_data: the GPU-composited batches (manyup.mixres.gpu_data) against the CPU loader
-(manyup.mixres.data), the same samples: every input value (bf16, what the model reads), every
+"""train.gpu_data: the GPU-composited batches (manyup.mistr.data) against the CPU loader
+(manyup.mistr.data_cpu), the same samples: every input value (bf16, what the model reads), every
 mask, timestamp, season slot, present flag, frac and target.
 
-    python -m exp.mixres.check_gpu_data [--tasks pastis biomassters ...] [--n 64]
+    python -m exp.mistr.check_gpu_data [--tasks pastis biomassters ...] [--n 64]
 """
 import argparse
 
@@ -11,8 +11,8 @@ from olmoearth_pretrain.datatypes import MaskedOlmoEarthSample
 
 from exp.common.tasks import TASKS
 from manyup.encoders.olmoearth import _to_device
-from manyup.mixres.data import Collate, Paired
-from manyup.mixres.gpu_data import GPUComposer, RawCollate, RawPaired
+from manyup.mistr.data_cpu import Collate, Paired
+from manyup.mistr.data import GPUComposer, RawCollate, RawPaired
 
 
 def compare(a, b, what):

@@ -17,7 +17,7 @@ import math
 import torch
 import torch.nn.functional as F
 
-from manyup.mixres.baselines.base import BaselineModel
+from manyup.mistr.baselines.base import BaselineModel
 
 
 def get_objective_score(score_attn):

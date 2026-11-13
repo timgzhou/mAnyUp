@@ -2,7 +2,7 @@
 # Mixed resolution on a NON-FlexiViT backbone: Prithvi-EO-2.0 tiny-TL (manyup.encoders.prithvi:
 # its 16 px kernel PI-resized per patch size, physical sin-cos positions), PASTIS S2 only
 # (task pastis_s2: Prithvi reads 6 HLS-equivalent S2 bands). Every model goes through
-# exp.mixres.train (same readout, same recipe as the OlmoEarth PASTIS runs):
+# exp.mistr.train (same readout, same recipe as the OlmoEarth PASTIS runs):
 #   fixed seasonal  task pastis_s2, the season tokens alone (quadrant sample q_s 0 = no crops),
 #                   ps FIXED_PS, 50 epochs cold
 #   fixed monthly   task pastis_s2_mon (each month its own low-res step), the same
@@ -24,7 +24,7 @@ MODEL=${MODEL:-prithvi_tiny}; SEED=${SEED:-0}
 sub() {   # sub <job name> <after job or ""> <overrides...> -> prints the job id
   local name=$1 after=$2; shift 2
   local cmd=(sbatch --parsable -J "$name" --time=3:00:00 --cpus-per-task=9 --exclude=$EXC
-             ${after:+--dependency=afterany:$after} scripts/slurm/run.sh exp.mixres.train
+             ${after:+--dependency=afterany:$after} scripts/slurm/run.sh exp.mistr.train
              model.model_size=$MODEL train.seed=$SEED train.max_hours=2.5
              ${CROP_TIME:+model.crop_time=$CROP_TIME} "$@")
   if [ -n "${DRY:-}" ]; then echo "${cmd[*]}" >&2; echo "DRY"; else "${cmd[@]}"; fi

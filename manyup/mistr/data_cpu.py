@@ -1,10 +1,10 @@
-"""Batches for manyup.mixres: each sample as monthly composites (what crops are cut from) and as
+"""Batches for manyup.mistr: each sample as monthly composites (what crops are cut from) and as
 season composites (the uniform tokens), packed for OlmoEarth, plus each month's season slot,
 which months count, the label, and optionally every raw acquisition (dates=True, for date crops).
 
 The legacy exp.upsamplers.finetune_inject loader with its legacy-only options removed (year /
 raw low-res steps, the self-teacher's subsets, change-detection event steps, series pairs);
-exp.mixres.check_data checks the two give identical batches.
+exp.mistr.check_data checks the two give identical batches.
 """
 from dataclasses import dataclass, replace
 

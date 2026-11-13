@@ -3,9 +3,9 @@ import torch
 from olmoearth_pretrain.data.constants import Modality
 
 from manyup.encoders.olmoearth import _pad_space, _spatial_size
-from manyup.mixres.model import MixedResModel
-from manyup.mixres.plan import Plan
-from manyup.mixres.selectors import Selection
+from manyup.mistr.model import MixedResModel
+from manyup.mistr.windows import Plan
+from manyup.mistr.selection import Selection
 
 
 class BaselineModel(MixedResModel):

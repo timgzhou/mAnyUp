@@ -1,4 +1,4 @@
-"""Prithvi-EO-2.0 (IBM / NASA, arXiv:2412.02732) behind the encoder interface manyup.inject.MixedResOE
+"""Prithvi-EO-2.0 (IBM / NASA, arXiv:2412.02732) behind the encoder interface manyup.mistr.encoder.MixedResOE
 uses, so the mixed-resolution model runs it unchanged: same packing, same blocks API, same heads.
 
 Prithvi is a plain MAE ViT, NOT a FlexiViT: one 16 x 16 Conv3d kernel (tubelet 1), 6 HLS bands,

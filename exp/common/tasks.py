@@ -90,7 +90,7 @@ class Task:
     # seasonal timAnyUp (manyup/seasonal.py): steps per season of the low-res input
     # (GroupSteps after policies()): 3 months, or GEOID's pre/post pair as one step
     season: int
-    # a label at every step (target (B, T, H, W)): manyup.mixres decodes one map per step
+    # a label at every step (target (B, T, H, W)): manyup.mistr decodes one map per step
     per_step: bool = False
 
     def policies(self) -> dict[str, TemporalPolicy]:
@@ -257,7 +257,7 @@ class PastisS2(Pastis):
 
 
 class PastisS2Months(PastisS2):
-    """pastis_s2 whose low-res steps are the months themselves (manyup.mixres's uniform pass with
+    """pastis_s2 whose low-res steps are the months themselves (manyup.mistr's uniform pass with
     no crops = the fixed monthly model at model.lr_patch, through the same readout)."""
     name = "pastis_s2_mon"
     season = 1
@@ -504,7 +504,7 @@ class GeoidSeriesFlood(GeoidSeries):
 
 class GeoidSeriesFloodDates(GeoidSeriesFlood):
     """geoidseries_flood with every acquisition date its own low-res step (no month pooling):
-    the fixed-resolution per-date models (manyup.mixres, no crops) next to the mixed ones, whose
+    the fixed-resolution per-date models (manyup.mistr, no crops) next to the mixed ones, whose
     crops are single dates."""
     name = "geoidseries_flood_dates"
 

@@ -1,16 +1,16 @@
 """Published methods compared with MiSTR, each behind RunConfig.baseline and trained, evaluated
-and traced by exp.mixres.train like any mixed-resolution run (docs/baselines.md):
+and traced by exp.mistr.train like any mixed-resolution run (docs/baselines.md):
 
     upsample   a fixed model's final tokens through AnyUp / Upsample Anything / bilinear
     tldr       vid-TLDR token merging inside a trained fixed model, training-free
     apt        APT adaptive patches
 """
-from manyup.mixres.baselines.apt import AptModel, AptSelector
-from manyup.mixres.baselines.base import NoCrops
-from manyup.mixres.baselines.upsample import UpsampleModel
-from manyup.mixres.baselines.vid_tldr import TldrModel
-from manyup.mixres.model import MixedResModel
-from manyup.mixres.selectors import build_selector
+from manyup.mistr.baselines.apt import AptModel, AptSelector
+from manyup.mistr.baselines.base import NoCrops
+from manyup.mistr.baselines.upsample import UpsampleModel
+from manyup.mistr.baselines.vid_tldr import TldrModel
+from manyup.mistr.model import MixedResModel
+from manyup.mistr.selection import build_selector
 
 MODELS = {"upsample": UpsampleModel, "tldr": TldrModel, "apt": AptModel}
 

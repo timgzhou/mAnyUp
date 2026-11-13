@@ -16,14 +16,14 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
 from exp.common.tasks import TASKS  # noqa: E402
-from exp.mixres.train import measure_compute, step  # noqa: E402
-from manyup.mixres import MixedResModel, load_legacy  # noqa: E402
-from manyup.mixres.baselines import build_model, build_selector_for  # noqa: E402
-from manyup.mixres.baselines.apt import patch_entropy  # noqa: E402
-from manyup.mixres.baselines.vid_tldr import merging  # noqa: E402
-from manyup.mixres.config import apply_overrides, RunConfig  # noqa: E402
-from manyup.mixres.data import loader  # noqa: E402
-from manyup.mixres.model import ModelConfig  # noqa: E402
+from exp.mistr.train import measure_compute, step  # noqa: E402
+from manyup.mistr import MixedResModel, load_legacy  # noqa: E402
+from manyup.mistr.baselines import build_model, build_selector_for  # noqa: E402
+from manyup.mistr.baselines.apt import patch_entropy  # noqa: E402
+from manyup.mistr.baselines.vid_tldr import merging  # noqa: E402
+from manyup.mistr.config import apply_overrides, RunConfig  # noqa: E402
+from manyup.mistr.data_cpu import loader  # noqa: E402
+from manyup.mistr.model import ModelConfig  # noqa: E402
 from manyup.upsamplers.jbu import JBU  # noqa: E402
 from manyup.data.guidance import S2_RGB, GuidanceSpec  # noqa: E402
 
@@ -54,7 +54,7 @@ def check_merge():
     same = torch.allclose(merge(x), mg_up(x))
     ok("vid-TLDR merge = upstream merge", bool(same))
     a = torch.randn(2, 3, 41, 41).softmax(-1)
-    from manyup.mixres.baselines.vid_tldr import get_objective_score
+    from manyup.mistr.baselines.vid_tldr import get_objective_score
     ok("vid-TLDR saliency = upstream", bool(torch.allclose(get_objective_score(a),
                                                             up.get_objective_score(a))))
 

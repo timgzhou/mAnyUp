@@ -9,7 +9,7 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, field, fields
 
-from manyup.mixres.model import ModelConfig
+from manyup.mistr.model import ModelConfig
 
 SCORERS = ("label", "entropy", "residual", "random", "grid", "season_grid", "season_random",
            "none", "entropy_sign", "season_residual", "lossup", "attention")
@@ -129,12 +129,12 @@ class SelectConfig:
     #                                   ps4 cells by entropy mass x alpha for ps4 (inf: ps4 only)
     entropy_T: bool = False     # season entropy with a per-season temperature (SeasonTemperature)
     entropy_T_fit: str = "train"  # its fit: train (NLL of the training batches) | val (the val
-    #                               split's NLL after every epoch, exp.mixres.train)
+    #                               split's NLL after every epoch, exp.mistr.train)
 
 
 @dataclass
 class BaselineConfig:
-    """A published method to compare with, in place of the selector (manyup.mixres.baselines).
+    """A published method to compare with, in place of the selector (manyup.mistr.baselines).
     Its tokens: model.lr_patch at `tokens`; APT: lr_patch patches split to select.crop_px."""
     method: str = "upsample"    # upsample | tldr | apt
     tokens: str = "seasons"     # seasons | months: what one token sequence step is
@@ -171,7 +171,7 @@ class TrainConfig:
     stage1_scorer: str = "label"
     lr_loss: float = 0.0               # stage 2: + that weight x the loss of the crop-free output
     head_lr: float = 0.0               # > 0: stage 2's learning rate of the head and the readout
-    #                                    <key> (exp.mixres.early_exit_probe heads, e.g. distill_4)
+    #                                    <key> (exp.mistr.early_exit_probe heads, e.g. distill_4)
     season_loss: float = 0.0           # weight of the per-season loss: every used season token's
     #                                    OWN map (selectors.season_maps) against the label, on the
     #                                    training forward's season tokens (reaches the backbone)
@@ -197,7 +197,7 @@ class TrainConfig:
     # after training, test at each "q_s:time_extra" of this comma list (select.quadrant only;
     # thresholds refit on val per budget): one results row each, in the same job
     eval_budgets: str = ""
-    # composite on the GPU (manyup.mixres.gpu_data): loader workers only read raw frames; the
+    # composite on the GPU (manyup.mistr.data): loader workers only read raw frames; the
     # monthly / season means, normalization and masks run on the GPU (same batches, ~4x less
     # CPU). Not for date crops (select.level2 source dates)
     gpu_data: bool = False

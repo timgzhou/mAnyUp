@@ -1,5 +1,5 @@
 """Measured inference memory and speed of a forward pass over real batches, the same protocol for
-every arm (exp.mixres.bench_speed: the mixed-resolution runs and the fixed-resolution models).
+every arm (exp.mistr.bench_speed: the mixed-resolution runs and the fixed-resolution models).
 The batches are read from the loader first (no data loading in either measurement); WARMUP
 batches run untimed first (cudnn / allocator / autocast caches).
 

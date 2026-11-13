@@ -40,8 +40,8 @@ from exp.common.tasks import TASKS  # noqa: E402
 from exp.viz.paper.method_parts import median_composites, s2_stretch  # noqa: E402
 from exp.viz.paper.method_scan import RUNS, build  # noqa: E402
 from manyup.data.temporal import All  # noqa: E402
-from manyup.mixres.data import Collate, Paired  # noqa: E402
-from manyup.mixres.selectors import Context, season_maps, spatial_uncertainty  # noqa: E402
+from manyup.mistr.data_cpu import Collate, Paired  # noqa: E402
+from manyup.mistr.selection import Context, season_maps, spatial_uncertainty  # noqa: E402
 
 OUT = "figures/paper/selector"
 PAPER = ("s8m4_qs0.5", "40304@r64c0")   # the tile in the paper (figures/paper/07_MiSTR-sample.pdf)

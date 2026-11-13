@@ -41,8 +41,8 @@ from exp.common.tasks import TASKS  # noqa: E402
 from exp.viz.paper.method_scan import RUNS, build  # noqa: E402
 from exp.viz.paper.selector_figure import LR, SEL, VOID, FIXED, BROKEN, stripes  # noqa: E402
 from manyup.data.temporal import All  # noqa: E402
-from manyup.mixres.data import Collate, Paired  # noqa: E402
-from manyup.mixres.selectors import Context, season_maps, spatial_uncertainty  # noqa: E402
+from manyup.mistr.data_cpu import Collate, Paired  # noqa: E402
+from manyup.mistr.selection import Context, season_maps, spatial_uncertainty  # noqa: E402
 
 OUT = pathlib.Path("figures/selector_gallery")
 MON = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")

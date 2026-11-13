@@ -2,11 +2,11 @@
 # The final MiSTR round (2026-11-12): every plotted dedicated configuration (paper pairs x q_s
 # 1/8, 1/4, 1/2, 4 datasets) from scratch with the method as the paper describes it: nht + npr +
 # coarse head (-ch), oracle stage 1 then stage 2, train.gpu_data (GPU compositing). Configs from
-# exp.mixres.simpw_configs --scratch; chains sized from the base runs' hours x HOURS_SCALE.
+# exp.mistr.simpw_configs --scratch; chains sized from the base runs' hours x HOURS_SCALE.
 # Throttled: SLOTS chains run at a time (chain k's first link waits for chain k - SLOTS's last
 # link), so the queue never holds more than SLOTS eligible runs. <= 3 h links (max_hours 2.5,
 # afterany; a finished run's spare links exit at once). Mail off. Done runs are skipped.
-# KIND=fixed: the fixed-resolution baselines instead (exp.mixres.fixed_configs: every fixed point
+# KIND=fixed: the fixed-resolution baselines instead (exp.mistr.fixed_configs: every fixed point
 # the paper figure draws; [FAMS="sea mon"] [PATCHES="16"]), same throttle and resources.
 # OVERRIDE="train.stage1_epochs=0": dotted overrides on every MiSTR config (ablation arms).
 #   [KIND=fixed] [TASKS=...] [SEEDS="0"] [SLOTS=12] [PAIRS="16c8 8c4"] [QS="0.25"] [TASK_MAP="pastis=pastis_clean"]
@@ -24,7 +24,7 @@ sub() {   # sub <job name> <dependency or ""> <mem or ""> <args...> -> prints th
   local name=$1 dep=$2 mem=$3; shift 3
   local cmd=(sbatch --parsable -J "$name" --time=3:00:00 --cpus-per-task=8 --exclude=$EXC
              ${mem:+--mem=$mem}
-             ${dep:+--dependency=$dep} scripts/slurm/run.sh exp.mixres.train "$@")
+             ${dep:+--dependency=$dep} scripts/slurm/run.sh exp.mistr.train "$@")
   if [ -n "${DRY:-}" ]; then echo "${cmd[*]}" >&2; echo "DRY$RANDOM"; else "${cmd[@]}"; fi
 }
 lasts=()   # last link of every chain queued, in order
@@ -42,12 +42,12 @@ while read -r JOB L CFG NAME DONE; do
   done
   lasts+=("$prev"); n=$((n + 1))
 done < <(if [ "${KIND:-mistr}" = fixed ]; then
-           python -W ignore -m exp.mixres.fixed_configs --prefix "${PREFIX:-fxfin}" \
+           python -W ignore -m exp.mistr.fixed_configs --prefix "${PREFIX:-fxfin}" \
              --tasks ${TASKS:-pastis planteur biomassters yieldsat_raw} --seeds ${SEEDS:-0} \
              ${FAMS:+--fams $FAMS} ${PATCHES:+--patches $PATCHES} \
              ${HOURS_SCALE:+--hours_scale $HOURS_SCALE} 2>/dev/null | grep -E "^${PREFIX:-fxfin}_"
          else
-           python -W ignore -m exp.mixres.simpw_configs --scratch --coarse_head --gpu_data \
+           python -W ignore -m exp.mistr.simpw_configs --scratch --coarse_head --gpu_data \
              --prefix "${PREFIX:-mxfin}" --out checkpoints/configs/final \
              --tasks ${TASKS:-pastis planteur biomassters yieldsat_raw} --seeds ${SEEDS:-0} \
              ${PAIRS:+--pairs $PAIRS} ${QS:+--qs $QS} ${TASK_MAP:+--task_map $TASK_MAP} \

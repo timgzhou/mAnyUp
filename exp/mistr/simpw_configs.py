@@ -8,7 +8,7 @@ embedding is zeroed on load), stage 2 only, half the stage-2 epochs, warm from t
 trained FROM SCRATCH with the full one-run schedule (oracle stage 1 + stage 2) at each --seeds
 seed: the plotted dedicated recipe minus the crop embedding and the prior, nothing else changed.
 
-    python -m exp.mixres.simpw_configs [--tasks ...] [--scratch --seeds 0 1 2] [--out ...]
+    python -m exp.mistr.simpw_configs [--tasks ...] [--scratch --seeds 0 1 2] [--out ...]
 """
 import argparse
 import itertools
@@ -21,8 +21,8 @@ from pathlib import Path
 from exp.viz.datasets_tradeoff import PAIRS, QS
 import pandas as pd
 
-from exp.mixres.train import flat
-from manyup.mixres.config import NOT_HASHED, RunConfig, apply_overrides
+from exp.mistr.train import flat
+from manyup.mistr.config import NOT_HASHED, RunConfig, apply_overrides
 
 
 QUAD = ["select.n=0", "select.loc_stride=none", "select.scorer=entropy", "select.allocator=top",

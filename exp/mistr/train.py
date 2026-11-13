@@ -1,6 +1,6 @@
-"""Train a MiSTR model, a fixed-resolution model or a baseline (manyup.mixres).
+"""Train a MiSTR model, a fixed-resolution model or a baseline (manyup.mistr).
 
-    python -u -m exp.mixres.train --config run.json train.seed=1 train.max_hours=2.5
+    python -u -m exp.mistr.train --config run.json train.seed=1 train.max_hours=2.5
 
 Each step: the selector reads the batch (and the model's own coarse pass) and returns a plan;
 the model encodes the coarse tokens with the plan's windows; loss = the task loss. Resumable
@@ -29,11 +29,11 @@ from exp.common.tasks import TASKS  # noqa: E402
 from exp.olmoearth.train import (FREEZE_EPOCH_FRACTION, SCHEDULER_COOLDOWN,  # noqa: E402
                                  SCHEDULER_FACTOR, SCHEDULER_PATIENCE, UNFREEZE_LR_FACTOR,
                                  _append, _brief)
-from manyup.mixres import load_legacy  # noqa: E402
-from manyup.mixres.baselines import build_model, build_selector_for  # noqa: E402
-from manyup.mixres.config import RunConfig, apply_overrides, from_dict  # noqa: E402
-from manyup.mixres.data import loader  # noqa: E402
-from manyup.mixres.selectors import Context, WindowSelector, build_selector  # noqa: E402
+from manyup.mistr import load_legacy  # noqa: E402
+from manyup.mistr.baselines import build_model, build_selector_for  # noqa: E402
+from manyup.mistr.config import RunConfig, apply_overrides, from_dict  # noqa: E402
+from manyup.mistr.data_cpu import loader  # noqa: E402
+from manyup.mistr.selection import Context, WindowSelector, build_selector  # noqa: E402
 
 
 def n_crops(plan) -> int:
@@ -171,7 +171,7 @@ def run(cfg: RunConfig) -> dict:
     if tc.gpu_data and dates:
         raise ValueError("train.gpu_data: not with date crops")
     if tc.gpu_data:
-        from manyup.mixres.gpu_data import gpu_loader
+        from manyup.mistr.data import gpu_loader
         dl = {s: gpu_loader(task, s, bs, tc.num_workers, s == "train",
                             tc.epoch_samples if s == "train" else 0)
               for s in ("train", "val", "test")}

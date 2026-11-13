@@ -15,9 +15,9 @@ from pathlib import Path  # noqa: E402
 import torch  # noqa: E402
 
 from exp.common.tasks import TASKS  # noqa: E402
-from manyup.mixres.baselines.apt import grayscale, patch_entropy  # noqa: E402
-from manyup.mixres.baselines.base import rgb_frames  # noqa: E402
-from manyup.mixres.data import loader  # noqa: E402
+from manyup.mistr.baselines.apt import grayscale, patch_entropy  # noqa: E402
+from manyup.mistr.baselines.base import rgb_frames  # noqa: E402
+from manyup.mistr.data_cpu import loader  # noqa: E402
 
 PATCHES = (16, 14, 12, 10, 8, 6)
 KEEPS = (0.25, 0.5, 0.75, 0.9)

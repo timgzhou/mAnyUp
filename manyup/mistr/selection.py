@@ -19,7 +19,7 @@ scored by the label loss of the coarse prediction (oracle) or at random, the top
 sample, every present month.
 
 The code before this cleanup (scorers + allocators, the quadrant policy's other branches) is at
-the git tag pre-mistr-cleanup; exp.mixres.check_reference checks this one gives the same picks.
+the git tag pre-mistr-cleanup; exp.mistr.check_reference checks this one gives the same picks.
 """
 from dataclasses import dataclass
 
@@ -29,8 +29,8 @@ from einops import rearrange
 from torch import nn
 
 from manyup.encoders.olmoearth import _to_device
-from manyup.mixres.model import LR_PS, MixedResModel
-from manyup.mixres.plan import LOOKUP_PS, TILE, Plan
+from manyup.mistr.model import LR_PS, MixedResModel
+from manyup.mistr.windows import LOOKUP_PS, TILE, Plan
 from manyup.timAnyUp import topk_mask
 
 H = TILE // LOOKUP_PS       # the 16 x 16 ps4 cell grid the warm-up selector's scores live on
@@ -58,7 +58,7 @@ class Context:
 
     @classmethod
     def from_batch(cls, model: MixedResModel, batch) -> "Context":
-        """manyup.mixres.data.Batch -> the context (the label included: oracles read it)."""
+        """manyup.mistr.data_cpu.Batch -> the context (the label included: oracles read it)."""
         return cls(model, batch.ms, batch.ss, batch.season, batch.present, batch.target,
                    batch.dates)
 
@@ -323,7 +323,7 @@ class WindowSelector:
     @torch.no_grad()
     def extra_values(self, ctx):
         """(candidate scores, candidates per picked window) of one batch under the current
-        window threshold (exp.mixres.train val_threshold refits tab_x on val)."""
+        window threshold (exp.mistr.train val_threshold refits tab_x on val)."""
         u_s = self.window_uncertainty(ctx)
         hs = self.picked_windows(ctx, u_s, self.cfg.q_s)
         r, _ = self.attention_ranking(ctx)

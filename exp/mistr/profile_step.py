@@ -1,7 +1,7 @@
 """Where a MiSTR training run spends its time, on one GPU: the data loader alone, the GPU work alone
 (batches already on the GPU), and the epoch's extras (val pass, state save).
 
-    python -m exp.mixres.profile_step --config <run json> [--batches 30] [--workers 8]
+    python -m exp.mistr.profile_step --config <run json> [--batches 30] [--workers 8]
 
 Stage 1 (oracle crops, train.stage1_attn) and stage 2 (the configured selector and attn) are
 timed separately; the model is untrained, so stage-2 crop counts come from q_s of an untrained
@@ -15,11 +15,11 @@ from pathlib import Path
 import torch
 
 from exp.common.tasks import TASKS
-from exp.mixres.train import evaluate, oracle_selector, set_attn, step
-from manyup.mixres.baselines import build_model, build_selector_for
-from manyup.mixres.config import RunConfig, apply_overrides, from_dict
-from manyup.mixres.data import Batch, loader
-from manyup.mixres.selectors import Context
+from exp.mistr.train import evaluate, oracle_selector, set_attn, step
+from manyup.mistr.baselines import build_model, build_selector_for
+from manyup.mistr.config import RunConfig, apply_overrides, from_dict
+from manyup.mistr.data_cpu import Batch, loader
+from manyup.mistr.selection import Context
 
 
 def to_gpu(x):
@@ -95,7 +95,7 @@ def main():
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--init", default="", help="a trained checkpoint (realistic stage-2 crops)")
     ap.add_argument("--skip_stage1", action="store_true")
-    ap.add_argument("--gpu_data", action="store_true", help="manyup.mixres.gpu_data loaders")
+    ap.add_argument("--gpu_data", action="store_true", help="manyup.mistr.data loaders")
     ap.add_argument("overrides", nargs="*")
     a = ap.parse_args()
     cfg = apply_overrides(from_dict(RunConfig, json.loads(Path(a.config).read_text())),
@@ -108,7 +108,7 @@ def main():
         model.load_state_dict(ck["model"]["model"] if "selector" in ck["model"] else ck["model"])
     bs = cfg.train.batch_size or task.batch_size[16]
     if a.gpu_data:
-        from manyup.mixres.gpu_data import gpu_loader
+        from manyup.mistr.data import gpu_loader
         mk = lambda s, w, sh: gpu_loader(task, s, bs, w, sh)                   # noqa: E731
     else:
         mk = lambda s, w, sh: loader(task, s, bs, w, sh)                       # noqa: E731

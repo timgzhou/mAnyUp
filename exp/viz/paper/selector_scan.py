@@ -30,8 +30,8 @@ from scipy.stats import spearmanr  # noqa: E402
 
 from exp.common.tasks import TASKS  # noqa: E402
 from exp.viz.paper.method_scan import RUNS, build, clean  # noqa: E402
-from manyup.mixres.data import loader  # noqa: E402
-from manyup.mixres.selectors import Context, season_maps, spatial_uncertainty  # noqa: E402
+from manyup.mistr.data_cpu import loader  # noqa: E402
+from manyup.mistr.selection import Context, season_maps, spatial_uncertainty  # noqa: E402
 
 OUT = Path("figures/paper/selector")
 SEASONS = ("Oct-Dec", "Jan-Mar", "Apr-Jun", "Jul-Sep")

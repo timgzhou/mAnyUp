@@ -1,8 +1,8 @@
-"""Check the code against the reference outputs of exp.mixres.record_reference: the same
+"""Check the code against the reference outputs of exp.mistr.record_reference: the same
 weights, thresholds and batches must give the same prediction, coarse-pass prediction, selected
 windows, crops, GMACs, training loss and stage-1 picks. Run after every refactor step.
 
-    python -m exp.mixres.check_reference [--tasks ...] [--arms ...] [--atol 0] [--loss_tol 1e-4]
+    python -m exp.mistr.check_reference [--tasks ...] [--arms ...] [--atol 0] [--loss_tol 1e-4]
 
 On the unchanged code (2026-11-12) every output is bit-exact (atol 0); only the training-mode
 loss moves in its last digits (bf16 training-mode nondeterminism), hence loss_tol.
@@ -12,7 +12,7 @@ reference -> current names); nothing else here should need to change.
 
 Not bit-exact ACROSS processes: bf16 matmuls land in one of two rounding states per process
 (cuBLAS kernel choice, 2026-11-13), which flips near-tied window picks. To compare two code
-versions, record and check in one process: exp.mixres.compare_with_tag.
+versions, record and check in one process: exp.mistr.compare_with_tag.
 """
 import argparse
 import sys
@@ -22,11 +22,11 @@ from pathlib import Path
 import torch
 
 from exp.common.tasks import TASKS
-from exp.mixres.record_reference import OUT, plan_tensors, to
-from exp.mixres.train import measure_compute, oracle_selector, set_attn, step
-from manyup.mixres.baselines import build_model, build_selector_for
-from manyup.mixres.config import RunConfig, from_dict
-from manyup.mixres.selectors import Context
+from exp.mistr.record_reference import OUT, plan_tensors, to
+from exp.mistr.train import measure_compute, oracle_selector, set_attn, step
+from manyup.mistr.baselines import build_model, build_selector_for
+from manyup.mistr.config import RunConfig, from_dict
+from manyup.mistr.selection import Context
 
 
 def translate(ref: dict) -> dict:
