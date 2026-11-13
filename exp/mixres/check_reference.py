@@ -1,0 +1,114 @@
+"""Check the code against the reference outputs of exp.mixres.record_reference: the same
+weights, thresholds and batches must give the same prediction, coarse-pass prediction, selected
+windows, crops, GMACs, training loss and stage-1 picks. Run after every refactor step.
+
+    python -m exp.mixres.check_reference [--tasks ...] [--arms ...] [--atol 0] [--loss_tol 1e-4]
+
+On the unchanged code (2026-11-12) every output is bit-exact (atol 0); only the training-mode
+loss moves in its last digits (bf16 training-mode nondeterminism), hence loss_tol.
+
+A refactor that renames config fields or model keys adds the translation to `translate` (old
+reference -> current names); nothing else here should need to change.
+"""
+import argparse
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import torch
+
+from exp.common.tasks import TASKS
+from exp.mixres.record_reference import OUT, plan_tensors, to
+from exp.mixres.train import measure_compute, oracle_selector, set_attn, step
+from manyup.mixres.baselines import build_model, build_selector_for
+from manyup.mixres.config import RunConfig, from_dict
+from manyup.mixres.selectors import Context
+
+
+def translate(ref: dict) -> dict:
+    """Old reference -> the current code's config keys and state-dict keys (identity so far)."""
+    return ref
+
+
+def same_windows(a, b) -> bool:
+    return len(a) == len(b) and all(
+        x["patch"] == y["patch"] and all(torch.equal(x[k], y[k]) for k in ("b", "t", "y", "x",
+                                                                          "py", "px"))
+        for x, y in zip(a, b))
+
+
+@torch.no_grad()
+def check(path: Path, batches, atol: float, loss_tol: float) -> list[str]:
+    ref = translate(torch.load(path, weights_only=False))
+    cfg = from_dict(RunConfig, ref["config"])
+    task = TASKS[cfg.task]
+    bad = []
+    if cfg.name() != ref["name"]:
+        bad.append(f"run name {cfg.name()} != {ref['name']}")
+    model = build_model(task, cfg).cuda()
+    model.load_state_dict(ref["model"])
+    gb = [to(b, "cuda") for b in batches]
+    sel = build_selector_for(task, cfg, model, (gb[0].ms, gb[0].ss))
+    for m, sd in zip(sel.modules(), ref["selector"]):
+        m.load_state_dict(sd)
+    set_attn(model, cfg.model.attn)
+    model.eval()
+    for m in sel.modules():
+        m.eval()
+    for i, (b, r) in enumerate(zip(gb, ref["batches"])):
+        ctx = Context.from_batch(model, b)
+        s = sel(ctx)
+        logits, _, nc = step(model, sel, b)
+        for k, v in (("prediction", logits), ("coarse_prediction", ctx.out0.logits)):
+            d = (v.float().cpu() - r[k]).abs().max().item()
+            if d > atol:
+                bad.append(f"batch {i} {k}: max diff {d:.2e}")
+        if not same_windows(plan_tensors(s.plan), r["windows"]):
+            bad.append(f"batch {i} windows differ ({nc} vs {r['crops']} crops)")
+    c = measure_compute(model, sel, gb, len(gb))
+    if c["gmacs"] != ref["compute"]["gmacs"]:
+        bad.append(f"gmacs {c['gmacs']} != {ref['compute']['gmacs']}")
+    if cfg.train.stage1_epochs:
+        set_attn(model, cfg.train.stage1_attn)
+        for sc in ("label", "random"):
+            torch.manual_seed(0)
+            o = oracle_selector(replace(cfg, train=replace(cfg.train, stage1_scorer=sc)), model,
+                                (gb[0].ms, gb[0].ss))
+            if not same_windows(plan_tensors(o(Context.from_batch(model, gb[0])).plan),
+                                ref[f"stage1_{sc}"]):
+                bad.append(f"stage 1 {sc} picks differ")
+        set_attn(model, cfg.model.attn)
+    model.train()
+    torch.manual_seed(0)
+    with torch.enable_grad():
+        logits, aux, _ = step(model, sel, gb[0])
+        loss = float(task.loss().cuda()(logits, gb[0].target.cuda())) + (
+            float(aux) if aux is not None else 0.0)
+    if abs(loss - ref["train_loss"]) > loss_tol:
+        bad.append(f"train loss {loss:.5f} != {ref['train_loss']:.5f}")
+    return bad
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tasks", nargs="+",
+                    default=["pastis", "planteur", "biomassters", "yieldsat_raw"])
+    ap.add_argument("--arms", nargs="+",
+                    default=["fixed_sea16", "fixed_mon8", "mistr_s16c8", "mistr_s8c4"])
+    ap.add_argument("--atol", type=float, default=0.0)
+    ap.add_argument("--loss_tol", type=float, default=1e-4)
+    a = ap.parse_args()
+    n_bad = 0
+    for t in a.tasks:
+        batches = torch.load(OUT / f"{t}_batches.pt", weights_only=False)
+        for arm in a.arms:
+            bad = check(OUT / f"{t}_{arm}.pt", batches, a.atol, a.loss_tol)
+            n_bad += bool(bad)
+            print(f"  {'ok ' if not bad else 'BAD'}  {t:13s} {arm:12s} {'; '.join(bad)}",
+                  flush=True)
+    print("ALL MATCH" if not n_bad else f"{n_bad} DIFFER")
+    sys.exit(1 if n_bad else 0)
+
+
+if __name__ == "__main__":
+    main()
