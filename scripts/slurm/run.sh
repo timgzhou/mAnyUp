@@ -31,7 +31,7 @@ export TQDM_DISABLE=1   # progress bars only clutter a batch log
 cd "${SLURM_SUBMIT_DIR:?submit with sbatch from the repo root}"
 [ -f env_setup/env_olmo.sh ] || { echo "not the repo root: $PWD" >&2; exit 1; }
 mkdir -p logs
-source env_setup/env_olmo.sh
+source env_setup/env_olmo.sh || { echo "env setup failed on $(hostname -s)" >&2; exit 1; }
 
 TAG="$MODULE $*"
 echo "node $(hostname -s) gpu $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1)"
