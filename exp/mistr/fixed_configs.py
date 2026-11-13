@@ -22,7 +22,7 @@ from manyup.mistr.config import ModelConfig, RunConfig, TrainConfig, apply_overr
 
 SEASONAL = (16, 14, 12, 10, 8, 6, 4)
 MONTHLY = (16, 14, 12, 10, 8, 6)
-DROP = {("yieldsat_raw", "sea"): {4}}      # (datasets_tradeoff.DROP_FIXED: dominated)
+DROP: dict = {}     # (2026-11-13: every dataset gets every fixed point; the figure may still hide some)
 EPOCHS = {"biomassters": 20}               # (MiSTR's; else 100)
 LEGACY_EPOCHS = {"biomassters": 10}        # (the legacy fixed runs'; else 50)
 TASKS = ("pastis", "planteur", "biomassters", "yieldsat_raw")
@@ -61,7 +61,7 @@ def main():
                     continue
                 hours = (legacy_hours(t, mon, ps) * ep / LEGACY_EPOCHS.get(t, 50)
                          * scale.get(t, 1.0))
-                links = max(2, math.ceil(1.5 * hours / 2.4))
+                links = max(1, math.ceil(1.5 * hours / 2.4))
                 for sd in a.seeds:
                     cfg = RunConfig(task=t, fixed=True,
                                     model=ModelConfig(coarse_patch=ps,

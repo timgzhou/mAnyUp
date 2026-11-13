@@ -17,7 +17,8 @@ export EMAIL=
 EXC=kn159,kn153,kn117,kn104,kn101,kn001,kn161,kn112,kn140,kn088,kn010,kn029
 SLOTS=${SLOTS:-12}
 # PLANTEUR: 128G so the page cache holds its ~83 GB train split after epoch 1 (store reads 2x
-# faster warm: 165 -> 80 ms per 32 tiles, job 7545340, 2026-11-12); others keep run.sh's 64G
+# faster warm: 165 -> 80 ms per 32 tiles, job 7545340, 2026-11-12). YieldSAT too: at 64G its
+# 34.5 GB store re-read from NFS every epoch (66 GB RSS, 25 samples/s, 2026-11-13); others 64G
 sub() {   # sub <job name> <dependency or ""> <mem or ""> <args...> -> prints the job id
   local name=$1 dep=$2 mem=$3; shift 3
   local cmd=(sbatch --parsable -J "$name" --time=3:00:00 --cpus-per-task=8 --exclude=$EXC
@@ -32,7 +33,7 @@ while read -r JOB L CFG NAME DONE; do
   dep=""
   [ ${#lasts[@]} -ge "$SLOTS" ] && dep="afterany:${lasts[$(( ${#lasts[@]} - SLOTS ))]}"
   prev=""; mem=""
-  [[ "$NAME" == *_planteur_* ]] && mem=128G
+  [[ "$NAME" == *_planteur_* || "$NAME" == *_yieldsat_raw_* ]] && mem=128G
   for i in $(seq 1 "$L"); do
     d=${prev:+afterany:$prev}   # link i > 1 waits on link i - 1; link 1 on the throttle dep
     prev=$(sub "${NAME}_$i" "${d:-$dep}" "$mem" --config "$CFG" \
