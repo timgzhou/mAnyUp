@@ -109,7 +109,7 @@ def main():
                 # links from the base run's own hours: 2.4 usable h per link, 1.5 x for slow nodes
                 d = pd.read_csv(f"results/{t}/mixres.csv", low_memory=False)
                 hours = d[d.run == base].hours.iloc[-1] * scale.get(t, 1.0)
-                links = max(2, math.ceil(1.5 * hours / 2.4))
+                links = max(1, math.ceil(1.5 * hours / 2.4))
                 old = replace(old, task=tmap.get(t, old.task),
                               model=replace(old.model, hr_type=False, months_prior=False,
                                             coarse_head=True),
