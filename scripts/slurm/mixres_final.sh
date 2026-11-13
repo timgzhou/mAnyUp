@@ -36,7 +36,8 @@ while read -r JOB L CFG NAME DONE; do
   prev=""; mem=""
   [[ "$CFG" == *_planteur_* ]] && mem=128G
   for i in $(seq 1 "$L"); do
-    prev=$(sub "${JOB}_$i" "${prev:+afterany:$prev}${prev:-$dep}" "$mem" --config "$CFG" \
+    d=${prev:+afterany:$prev}   # link i > 1 waits on link i - 1; link 1 on the throttle dep
+    prev=$(sub "${JOB}_$i" "${d:-$dep}" "$mem" --config "$CFG" \
            train.max_hours=2.5); j=$((j + 1))
   done
   lasts+=("$prev"); n=$((n + 1))
