@@ -29,7 +29,7 @@ WARMUP = ("none", "oracle", "random")
 
 @dataclass
 class ModelConfig:
-    backbone: str = "tiny"          # an OlmoEarth size (tiny, base, ...) or prithvi_tiny / _100m
+    backbone: str = "tiny"          # an OlmoEarth size (tiny, base, ...), prithvi_tiny / _100m, terramind_tiny[_joint]
     coarse_patch: int = 16          # S of the coarse tokens: 16, 14, 12, 10, 8, 6 or 4 px
     coarse_time: str = "season"     # T of the coarse tokens: season composites | month (fixed
     #                                 monthly models: every month its own token)

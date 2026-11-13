@@ -46,6 +46,8 @@ class Packed:
     yx: torch.Tensor | None = None  # crops: (S, 2) centre pixel (y, x) of each crop
     trace: list | None = None       # lr: its tokens entering each block of [0, L) (head_attn)
     typed: bool = False             # crops: hr_type already added (head_attn)
+    step: torch.Tensor | None = None  # (N_valid,) each token's time step (per-step backbones)
+    image: torch.Tensor | None = None  # (N_valid,) crops: the image (month) it is cut from (")
 
     def subset(self, sel: torch.Tensor) -> "Packed":
         """The sequences sel (S,) bool, their tokens included (crops: a part of the picks)."""
@@ -53,7 +55,9 @@ class Packed:
         return Packed(self.x[tok], self.seqlens[sel], self.keep[sel],
                       {m: (int(sel.sum()),) + tuple(d[1:]) for m, d in self.dims.items()},
                       {m: v[sel] for m, v in self.masks.items()},
-                      None if self.yx is None else self.yx[sel], None, self.typed)
+                      None if self.yx is None else self.yx[sel], None, self.typed,
+                      None if self.step is None else self.step[tok],
+                      None if self.image is None else self.image[tok])
 
     def pooled(self, x: torch.Tensor | None = None) -> torch.Tensor:
         """(S, T, h, w, D): per step, mean over bandsets then over present modalities
@@ -101,6 +105,14 @@ class OneWayEncoder(nn.Module):
         if not encoder.blocks[0].attn.use_flash_attn:
             raise ValueError("OneWayEncoder packs sequences for varlen FlashAttention")
         self.attn = attn
+        # per_step (a single-time backbone, manyup.encoders.terramind): one attention sequence
+        # per (sample, time step) instead of per sample. Crops: attn joint, they join their
+        # (owner, slot) sequence; one-way, the crops of one image (owner, month) read each other
+        # (cross_hr) and their context, the cached coarse tokens of: "season" their slot's
+        self.per_step = bool(getattr(encoder, "per_step", False))
+        self.context = getattr(encoder, "context", "season")
+        if self.context not in ("season",):
+            raise ValueError(f"context {self.context!r}: season")
         self.encoder, self.L = encoder, 0
         self.hr_type = nn.Parameter(torch.zeros(encoder.embedding_size))
         self.pos, self.lr_ps = pos, lr_ps
@@ -121,10 +133,13 @@ class OneWayEncoder(nn.Module):
             sample = _pad_space(sample, -(-hs // patch_size) * patch_size)
         if hasattr(enc, "mixres_embed"):    # a non-OlmoEarth backbone tokenizes itself, tokens
             # placed at their centres (manyup.encoders.prithvi)
-            x, mask, dims, masks = enc.mixres_embed(sample, patch_size, slot, py, px)
+            out = enc.mixres_embed(sample, patch_size, slot, py, px)
+            x, mask, dims, masks = out[:4]
             keep = mask == MaskValue.ONLINE_ENCODER.value
             yx = (torch.stack([py, px], 1).float() + patch_size / 2) if slot is not None else None
-            return Packed(x[keep], keep.sum(1), keep, dims, masks, yx)
+            step = out[4][keep] if len(out) > 4 else None       # (manyup.encoders.terramind)
+            image = out[5][keep] if len(out) > 5 else None
+            return Packed(x[keep], keep.sum(1), keep, dims, masks, yx, step=step, image=image)
         x = enc.patch_embeddings.forward(sample, patch_size)
         tokens, masks, dims = enc.split_tokens_masks_and_dims(x)
         tokens = enc.composite_encodings.forward(tokens, sample.timestamps, patch_size, BASE_GSD)
@@ -217,6 +232,80 @@ class OneWayEncoder(nn.Module):
         (Packed, owner (N_set,)); every lr sequence is joined by the crops of every set it
         owns. -> (lr tokens (N_lr, D), [tokens of each set]). lr_enc: lr_trace(lr) of the
         crop-free pass, reused by the attn modes where lr never reads crops."""
+        if self.per_step and self.attn != "joint" and any(len(o) for _, o in crop_sets):
+            return self._oneway_by_image(lr, [(p, o) for p, o in crop_sets if len(o)], lr_enc)
+        if self.per_step:
+            lr_g, sets_g, order = self._by_step(lr, crop_sets)
+            if lr_enc is not None:      # (lr_trace: its trace is in step order, output not)
+                lr_enc = (lr_enc[0], lr_enc[1][order])
+            y, outs = self._tail_multi(lr_g, sets_g, lr_enc)
+            out = torch.empty_like(y)
+            out[order] = y
+            return out, outs
+        return self._tail_multi(lr, crop_sets, lr_enc)
+
+    STEPS = 64          # time steps per sequence at most (per_step keys: sequence * STEPS + step)
+
+    def _by_step(self, lr: Packed, crop_sets: list[tuple[Packed, torch.Tensor]] = ()
+                 ) -> tuple[Packed, list[tuple[Packed, torch.Tensor]], torch.Tensor]:
+        """per_step: lr's sequences split by time step -> (the lr tokens regrouped into one
+        sequence per (sample, step) present among lr tokens and crops, sorted; each crop set
+        with its owner remapped to its (owner, slot) group; the lr token order used)."""
+        if lr.step is None:
+            raise ValueError("per_step: the backbone gives no token steps (Packed.step)")
+        dev, K = lr.x.device, self.STEPS
+        S = len(lr.seqlens)
+        k_lr = torch.repeat_interleave(torch.arange(S, device=dev), lr.seqlens) * K + lr.step
+        k_c = [o.to(dev) * K + self._per_crop(p, p.step) for p, o in crop_sets]
+        groups = torch.unique(torch.cat([k_lr] + k_c))                       # sorted
+        g_lr = torch.searchsorted(groups, k_lr)
+        order = torch.argsort(g_lr, stable=True)
+        lr_g = Packed(lr.x[order], torch.bincount(g_lr, minlength=len(groups)), None, {}, {})
+        return lr_g, [(p, torch.searchsorted(groups, k)) for (p, _), k in zip(crop_sets, k_c)], order
+
+    @staticmethod
+    def _per_crop(p: Packed, v: torch.Tensor) -> torch.Tensor:
+        """A per-token value constant within each crop -> (C,) per crop (0: a crop with no
+        tokens)."""
+        out = torch.zeros(len(p.seqlens), dtype=torch.long, device=p.x.device)
+        if len(p.x):
+            out[torch.repeat_interleave(torch.arange(len(p.seqlens), device=p.x.device),
+                                        p.seqlens)] = v
+        return out
+
+    def _oneway_by_image(self, lr: Packed, crop_sets: list[tuple[Packed, torch.Tensor]],
+                         lr_enc: tuple[list[torch.Tensor], torch.Tensor] | None
+                         ) -> tuple[torch.Tensor, list[torch.Tensor]]:
+        """per_step, one-way attention: the coarse tokens per (sample, step) (lr_trace), each
+        image's crops (owner, month) reading their context's cached coarse tokens and (cross_hr)
+        each other. -> as tail_multi."""
+        lr_g, sets_g, order = self._by_step(lr, crop_sets)     # crop owners -> (owner, slot)
+        if lr_enc is None:
+            trace, x = self._lr_trace(lr_g.x, lr_g.seqlens, self.L, len(self.encoder.blocks))
+            x_lr = self.encoder.norm(x)
+        else:
+            trace, x_lr = lr_enc[0], lr_enc[1][order]
+        dev, M = lr.x.device, 16
+        k_img = [g * M + self._per_crop(p, p.image) for p, g in sets_g]       # (slot group, month)
+        groups = torch.unique(torch.cat(k_img))
+        ctx = groups // M                                       # context = its slot's coarse tokens
+        n_ctx = lr_g.seqlens[ctx]
+        start = (torch.cumsum(lr_g.seqlens, 0) - lr_g.seqlens)[ctx]
+        off = torch.cumsum(n_ctx, 0) - n_ctx
+        idx = (torch.repeat_interleave(start - off, n_ctx)
+               + torch.arange(int(n_ctx.sum()), device=dev))   # the context tokens, group by group
+        trace_c = [t[idx] for t in trace]
+        lr_c = Packed(trace_c[0], n_ctx, None, {}, {})
+        outs = self._cross_blocks(lr_c, trace_c,
+                                  [(p, torch.searchsorted(groups, k)) for (p, _), k in zip(sets_g, k_img)],
+                                  self.L, self.attn == "cross_hr")
+        out = torch.empty_like(x_lr)
+        out[order] = x_lr
+        return out, [self.encoder.norm(o) for o in outs]
+
+    def _tail_multi(self, lr: Packed, crop_sets: list[tuple[Packed, torch.Tensor]],
+                    lr_enc: tuple[list[torch.Tensor], torch.Tensor] | None = None
+                    ) -> tuple[torch.Tensor, list[torch.Tensor]]:
         S = len(lr.seqlens)
         crop_sets = [(p, o) for p, o in crop_sets if o is not None and len(o)]
         if not crop_sets:
@@ -242,7 +331,17 @@ class OneWayEncoder(nn.Module):
 
     def lr_trace(self, lr: Packed) -> tuple[list[torch.Tensor], torch.Tensor]:
         """blocks [L, n) + norm on the lr sequences alone -> (their tokens entering each block,
-        the normed output): what tail_multi(lr_enc=...) reuses."""
+        the normed output): what tail_multi(lr_enc=...) reuses. per_step: the trace in step
+        order (as tail_multi regroups lr), the output in lr's order."""
+        if self.per_step:
+            lr_g, _, order = self._by_step(lr)
+            trace, x = self._lr_trace(lr_g.x, lr_g.seqlens, self.L, len(self.encoder.blocks))
+            out = torch.empty_like(x)
+            out[order] = x
+            return trace, self.encoder.norm(out)
+        return self._lr_trace_seq(lr)
+
+    def _lr_trace_seq(self, lr: Packed) -> tuple[list[torch.Tensor], torch.Tensor]:
         trace, x = self._lr_trace(lr.x, lr.seqlens, self.L, len(self.encoder.blocks))
         return trace, self.encoder.norm(x)
 
@@ -251,7 +350,7 @@ class OneWayEncoder(nn.Module):
                      ) -> tuple[torch.Tensor, list[torch.Tensor]]:
         """tail_multi for attn "cross" / "cross_hr": the coarse sequence on its own (or
         lr_enc, its earlier run), the fine tokens reading it."""
-        trace, x_lr = self.lr_trace(lr) if lr_enc is None else lr_enc
+        trace, x_lr = self._lr_trace_seq(lr) if lr_enc is None else lr_enc
         outs = self._cross_blocks(lr, trace, crop_sets, self.L, self.attn == "cross_hr")
         return x_lr, [self.encoder.norm(o) for o in outs]
 

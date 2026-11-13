@@ -18,6 +18,7 @@ from exp.common.heads import Pa2PxHead
 from exp.common.tasks import Task
 from manyup.encoders.olmoearth import OlmoEarthEncoder, OlmoEarthInput, _to_device, crop_patches
 from manyup.encoders.prithvi import MODELS as PRITHVI, PrithviOE
+from manyup.encoders.terramind import MODELS as TERRAMIND, TerraMindOE
 from manyup.mistr.encoder import OneWayEncoder, Packed
 from manyup.mistr.config import ENCODER_ATTN, ModelConfig
 from manyup.mistr.decoder import AttentionPoolDecoder
@@ -57,6 +58,8 @@ class MiSTR(nn.Module):
         self.task, self.cfg = task, cfg
         if cfg.backbone in PRITHVI:   # Prithvi-EO-2.0, PI-resized (manyup.encoders.prithvi)
             encoder = PrithviOE(cfg.backbone, pretrained)
+        elif cfg.backbone in TERRAMIND:     # TerraMind-1.0, per time step (manyup.encoders.terramind)
+            encoder = TerraMindOE(cfg.backbone, pretrained)
         else:
             encoder = OlmoEarthEncoder(MODEL_SIZE_TO_ID[cfg.backbone],
                                        OlmoEarthInput(task.olmoearth.modalities,
