@@ -48,3 +48,4 @@ results/pastis/conf/
 # large scratch outputs and CSV locks
 figures/**/*.pt
 *.lock
+archive/**/checkpoints/

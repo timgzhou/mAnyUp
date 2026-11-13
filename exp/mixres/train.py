@@ -38,7 +38,6 @@ from manyup.mixres.config import RunConfig, apply_overrides, from_dict  # noqa: 
 from manyup.mixres.data import loader  # noqa: E402
 from manyup.mixres.selectors import (Context, Quadrant, SeasonTemperature,  # noqa: E402
                                      build_selector, season_maps)
-from manyup.mixres.steps import StepThreshold  # noqa: E402
 
 
 def n_crops(plan) -> int:
@@ -123,7 +122,7 @@ def val_threshold(model, selector, dl, limit=0) -> bool:
     by the val split's quantiles of the same uncertainty, so the test set gets ~q_s of its
     windows (the model is more certain on its training set: the training table sits low and
     over-crops held-out tiles; exp.mixres.threshold_split). -> whether it applied."""
-    if not isinstance(selector, (Quadrant, StepThreshold)) or selector.cfg.mode != "global":
+    if not isinstance(selector, Quadrant) or selector.cfg.mode != "global":
         return False
     model.eval()
     u = []

@@ -11,7 +11,6 @@ from manyup.mixres.baselines.upsample import UpsampleModel
 from manyup.mixres.baselines.vid_tldr import TldrModel
 from manyup.mixres.model import MixedResModel
 from manyup.mixres.selectors import build_selector
-from manyup.mixres.steps import build_step_selector
 
 MODELS = {"upsample": UpsampleModel, "tldr": TldrModel, "apt": AptModel}
 
@@ -30,4 +29,6 @@ def build_selector_for(task, cfg, model, example):
         return NoCrops()
     if cfg.baseline is not None:
         return AptSelector(task, cfg, model) if cfg.baseline.method == "apt" else NoCrops()
-    return (build_step_selector if task.per_step else build_selector)(cfg.select, model, example)
+    if task.per_step:
+        raise ValueError("per-step tasks: archived with EuroMineNet (archive/euromine)")
+    return build_selector(cfg.select, model, example)
