@@ -39,9 +39,11 @@ sub() {   # sub <job name> <dependency or ""> <module> <args...> -> prints the j
 # throttle: chain k's first link also waits for chain k - SLOTS's last link (LASTS: a file, as
 # chain runs inside $(...) subshells)
 SLOTS=${SLOTS:-16}
-LASTS=$(mktemp); trap 'rm -f "$LASTS"' EXIT
+LASTS=$(mktemp); FDEP=$(mktemp); trap 'rm -f "$LASTS" "$FDEP"' EXIT
 chain() {  # chain <name> <links> <dependency or ""> <overrides...> -> last job id
   local name=$1 links=$2 dep=$3 id i; shift 3
+  local fd; fd=$(cat "$FDEP"); : > "$FDEP"      # the unfinished fixed model this chain starts from
+  dep="${dep:+$dep${fd:+,}}$fd"
   local n; n=$(wc -l < "$LASTS")
   if [ "$n" -ge "$SLOTS" ]; then
     local w; w=$(sed -n "$((n - SLOTS + 1))p" "$LASTS")
@@ -53,16 +55,27 @@ chain() {  # chain <name> <links> <dependency or ""> <overrides...> -> last job 
   echo "$id" >> "$LASTS"
   echo "$id"
 }
-fixed() {  # fixed <task> <months|seasons> <patch> <seed> -> the round-1 fixed checkpoint's name
+fixed() {  # fixed <task> <months|seasons> <patch> <seed> -> the round-1 fixed model's name
+  # Finished: its checkpoint. Not yet: its name from the round-1 config (main_result.sh KIND=fixed
+  # wrote checkpoints/configs/final/<name>.json) and, through $FDEP, an afterok on the last queued
+  # link of its chain, which the next chain call adds to its first link.
   local T=sea; [ "$2" = months ] && T=mon
-  local f=(checkpoints/fixed_$1_S$3T${T}_ep*_seed$4_*.pt)
-  f=("${f[@]/*_state.pt/}"); f=(${f[@]})
-  if [ ${#f[@]} -ne 1 ] || [ ! -e "${f[0]}" ]; then
-    [ -n "${DRY:-}" ] && { echo "MISSING_fixed_$1_S$3T${T}_seed$4"; return; }
-    echo "no (or several) finished fixed_$1_S$3T${T} seed $4 checkpoint(s): ${f[*]}" >&2
+  local pat="^fixed_$1_S$3T${T}_ep[0-9]+_seed$4_[0-9a-f]+"
+  local ck; ck=$(ls checkpoints/ | grep -E "$pat\.pt$" || true)
+  if [ -n "$ck" ] && [ "$(wc -l <<< "$ck")" = 1 ]; then basename "$ck" .pt; return; fi
+  local cf; cf=$(ls checkpoints/configs/final/ | grep -E "$pat\.json$" || true)
+  local name=${cf%.json} id=""
+  if [ -n "$cf" ] && [ "$(wc -l <<< "$cf")" = 1 ]; then
+    id=$(squeue -u "$USER" -h -o '%i %j' | awk -v n="$name" '
+      index($2, n "_") == 1 { k = substr($2, length(n) + 2) + 0; if (k >= best) { best = k; id = $1 } }
+      END { print id }')
+  fi
+  if [ -z "$id" ]; then
+    echo "fixed_$1_S$3T${T} seed $4: no finished checkpoint and no queued chain (config: ${cf:-none})" >&2
     kill -TERM $$      # (inside $(...): exit would only leave the subshell)
   fi
-  basename "${f[0]}" .pt
+  echo "afterok:$id" > "$FDEP"
+  echo "$name"
 }
 # the baselines keep the fixed models' recipe (coarse head, no prior, no type embedding); one
 # token sequence, so joint attention
