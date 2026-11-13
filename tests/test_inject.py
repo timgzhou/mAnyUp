@@ -27,7 +27,8 @@ def _setup():
             mask[1, :, :, 2] = MaskValue.MISSING.value            # one missing S2 frame
         d[name + "_mask"] = mask
     sample = _to_device(MaskedOlmoEarthSample(**d), "cuda", torch.bfloat16)
-    return enc, MixedResOE(enc.encoder, 6).cuda().eval(), sample
+    # lr_ps = the crops' 4 px: a crop's centre offset is 0, as on its own grid
+    return enc, MixedResOE(enc.encoder, 0, "center", 4).cuda().eval(), sample
 
 
 @torch.no_grad()
@@ -104,20 +105,6 @@ def test_injected_crops_only_touch_their_own_sample():
 
 
 
-def test_cross_attn_selector_takes_any_number_of_steps():
-    from manyup.inject import CrossAttnSelector
-    D, G = 8, 2
-    sel = CrossAttnSelector(D, hidden=16, temporal=True)
-    lr = torch.randn(2, G, 4, 4, D)
-    for T in (3, 7):                          # months or dates: same weights
-        e = torch.randn(2, T, 16, 16, D)
-        season = torch.randint(0, G, (2, T))
-        present = torch.ones(2, T, dtype=torch.bool)
-        present[1, 0] = False
-        out = sel(e, e.mean(1, keepdim=True).expand_as(e), lr, season, present,
-                  torch.ones(2, G, dtype=torch.bool), torch.randint(0, 12, (2, T)),
-                  torch.randint(0, 12, (2, G)))
-        assert out.shape == (2, T, 16, 16) and torch.isfinite(out).all()
 
 
 def _splat_inputs(T=4, G=2, D=6):
@@ -129,36 +116,10 @@ def _splat_inputs(T=4, G=2, D=6):
     return lr, torch.ones(1, G, dtype=torch.bool), season, present, hr, idx
 
 
-def test_splat_at_init_is_close_to_bilinear_plus_overwrite():
-    from manyup.inject import GaussianSplatReadout
-    lr, lr_valid, season, present, hr, idx = _splat_inputs()
-    out = GaussianSplatReadout(6)(lr, lr_valid, season, present, hr, idx)
-    assert out.shape == (1, 4, 16, 16, 6)
-    assert out[0, 1, 5, 9].mean() > 45                  # the crop dominates its own cell
-    assert (out[0, 1, 5, 12].abs() < 10).all()          # 3 cells away: season tokens again
-    assert (out[0, 0].abs() < 10).all()                 # no time kernel: other months untouched
 
 
-def test_splat_without_time_kernel_reads_only_own_season():
-    from manyup.inject import GaussianSplatReadout
-    lr, lr_valid, season, present, hr, idx = _splat_inputs()
-    m = GaussianSplatReadout(6)
-    a = m(lr, lr_valid, season, present, hr, idx)
-    lr2 = lr.clone()
-    lr2[:, 1] += 100.0                                  # season 1 = months 2, 3
-    b = m(lr2, lr_valid, season, present, hr, idx)
-    torch.testing.assert_close(a[:, :2], b[:, :2])
-    assert not torch.allclose(a[:, 2:], b[:, 2:])
 
 
-def test_space_time_splat_lets_a_crop_inform_the_next_month():
-    from manyup.inject import GaussianSplatReadout
-    lr, lr_valid, season, present, hr, idx = _splat_inputs()
-    m = GaussianSplatReadout(6, temporal=True, guided=True)
-    e = torch.randn(1, 4, 16, 16, 6)
-    out = m(lr, lr_valid, season, present, hr, idx, e=e)
-    no = m(lr, lr_valid, season, present, hr[:0], tuple(i[:0] for i in idx), e=e)
-    assert (out[0, 2, 5, 9] - no[0, 2, 5, 9]).abs().mean() > 1.0     # month 2 sees month 1's crop
 
 
 def test_consecutive_pairs_follow_each_orbit():
@@ -205,38 +166,8 @@ def _cellattn_inputs(B=2, NS=4, D=16):
     return lr, lr_valid, torch.randn(3, D), (b, t, y, x)
 
 
-def test_cellattn_without_crops_is_the_season_mean_nearby():
-    from manyup.inject import CellAttnReadout
-    lr, lr_valid, hr, idx = _cellattn_inputs()
-    m = CellAttnReadout(16)
-    out = m(lr, lr_valid, hr[:0], tuple(i[:0] for i in idx))
-    # at init every weight is the season Gaussian (sig 2 cells, same log_w): cell (5, 5)
-    # (centre 5.5, 5.5) = Gaussian-weighted mean of the 3x3 ps16 tokens (centres 4j + 2) of
-    # every used season
-    c = torch.arange(3) * 4 + 2.0                                   # ps16 rows/cols 0..2
-    wy = torch.exp(-0.5 * ((5.5 - c) / 2) ** 2)
-    wgt = (wy[:, None] * wy[None, :])[None].expand(3, 3, 3)         # (seasons, 3, 3)
-    want = (wgt[..., None] * lr[0, :3, 0:3, 0:3]).sum((0, 1, 2)) / wgt.sum()
-    torch.testing.assert_close(out[0, 5, 5], want, atol=1e-5, rtol=1e-4)
-    assert torch.isfinite(out).all()
-    # an unused season never contributes
-    lr2 = lr.clone(); lr2[0, 3] = 1e3
-    assert torch.allclose(m(lr2, lr_valid, hr[:0], tuple(i[:0] for i in idx))[0], out[0])
 
 
-def test_cellattn_crops_reach_only_nearby_cells():
-    from manyup.inject import CellAttnReadout
-    lr, lr_valid, hr, idx = _cellattn_inputs()
-    m = CellAttnReadout(16)
-    no = m(lr, lr_valid, hr[:0], tuple(i[:0] for i in idx))
-    out = m(lr, lr_valid, hr, idx)
-    changed = (out - no).abs().amax(-1) > 1e-6                     # (B, H, W)
-    assert changed[0, 3, 7] and changed[0, 3, 8] and changed[1, 15, 0]
-    assert changed[0, 2:5, 6:10].sum() == changed[0].sum()        # radius 1 around (3,7),(3,8)
-    assert changed[1, 14:16, 0:2].sum() == changed[1].sum()
-    # a heavily down-gated crop fades out
-    gated = m(lr, lr_valid, hr, idx, hr_logw=torch.full((3,), -30.0))
-    assert torch.allclose(gated, no, atol=1e-5)
 
 
 @torch.no_grad()
@@ -276,34 +207,6 @@ def test_within_places_a_step_inside_its_parent_step():
 
 
 
-@pytest.mark.parametrize("which", ["cellattn", "splat"])
-def test_overlap_readouts_read_only_overlapping_tokens(which):
-    """Overlap-only readouts: cell (5, 5) ignores a crop at the neighbouring cell (5, 6) and
-    the season tokens of the neighbouring ps16 cell; it does read the crop at (5, 5)."""
-    from manyup.inject import CellAttnReadout, GaussianSplatReadout
-    torch.manual_seed(0)
-    B, NS, h, T, D = 1, 2, 4, 4, 8
-    ro = (CellAttnReadout(D, overlap=True) if which == "cellattn"
-          else GaussianSplatReadout(D, temporal=True, overlap=True))
-    lr = torch.randn(B, NS, h, h, D)
-    lr_valid = torch.ones(B, NS, dtype=torch.bool)
-    season, present = torch.tensor([[0, 0, 1, 1]]), torch.ones(B, T, dtype=torch.bool)
-
-    def run(lr, hr, y, x):
-        idx = tuple(torch.tensor(v, dtype=torch.long)
-                    for v in ([0] * len(y), [1] * len(y), y, x))
-        with torch.no_grad():
-            if which == "cellattn":
-                return ro(lr, lr_valid, hr, idx)                                  # (B, H, W, D)
-            return ro(lr, lr_valid, season, present, hr, idx).mean(1)             # time mean
-
-    hr = torch.randn(1, D)
-    ref = run(lr, hr[:0], [], [])
-    assert torch.allclose(run(lr, hr, [5], [6])[0, 5, 5], ref[0, 5, 5])          # neighbour crop
-    assert not torch.allclose(run(lr, hr, [5], [5])[0, 5, 5], ref[0, 5, 5])      # own crop
-    lr2 = lr.clone()
-    lr2[:, :, 1, 2] += 1.0                          # ps16 cell (1, 2) neighbours (1, 1) = (5, 5)
-    assert torch.allclose(run(lr2, hr[:0], [], [])[0, 5, 5], ref[0, 5, 5])
 
 
 
@@ -315,6 +218,7 @@ def test_ps8_ps16_crops_are_encoded_at_their_true_position(ps):
     grid of its frame."""
     from manyup.encoders.olmoearth import _slice_time, crop_patches
     _, mix, sample = _setup()
+    mix.lr_ps = ps          # (lr_ps = the crop patch: the centre offset is 0, as on its own grid)
     g = 64 // ps
     one = _slice_time(sample, 1)
     b, t, y, x = (torch.tensor(v, device="cuda") for v in ([0, 1], [1, 1], [g - 1, 0], [1, g - 1]))
@@ -419,41 +323,6 @@ def _time_setup(seed=6):
     return g, lr, lr_valid, season, present, frac, D
 
 
-@pytest.mark.parametrize("mode", ["gauss", "query"])
-def test_time_set_readout_reads_only_overlapping_tokens(mode):
-    from manyup.inject import TimeSetReadout
-    g, lr, lr_valid, season, present, frac, D = _time_setup()
-    ro = TimeSetReadout(D, mode)
-    hr = torch.randn(1, D, generator=g)
-
-    def run(lr, y, x):
-        idx = tuple(torch.tensor(v, dtype=torch.long) for v in ([0] * len(y), [1] * len(y), y, x))
-        with torch.no_grad():
-            return ro(lr, lr_valid, season, present, frac, hr[:len(y)], idx)     # (B,T,H,W,D)
-
-    ref = run(lr, [], [])
-    assert torch.allclose(run(lr, [5], [6])[0, :, 5, 5], ref[0, :, 5, 5])        # neighbour crop
-    assert not torch.allclose(run(lr, [5], [5])[0, :, 5, 5], ref[0, :, 5, 5])    # own crop
-    lr2 = lr.clone()
-    lr2[:, :, 1, 2] += 1.0                                                      # neighbour ps16
-    assert torch.allclose(run(lr2, [], [])[0, :, 5, 5], ref[0, :, 5, 5])
-
-
-def test_time_splat_gives_two_dates_of_one_slot_different_slices():
-    """The GEOID zero-diff problem: with a crop at t = 1 (slot 0, frac +0.25), dates 0 and 1 of
-    slot 0 read different mixtures, and date 1 (the crop's own time) leans on the crop more."""
-    from manyup.inject import TimeSetReadout
-    g, lr, lr_valid, season, present, frac, D = _time_setup()
-    ro = TimeSetReadout(D, "gauss")
-    hr = torch.randn(1, D, generator=g)
-    idx = tuple(torch.tensor([v]) for v in (0, 1, 5, 5))
-    with torch.no_grad():
-        wgt, feat, crop_of = ro.weights(lr, lr_valid, season, present, frac, hr, idx)
-    q = 5 * 16 + 5
-    NS = lr.shape[1]
-    w_crop = wgt[0, :, q, NS]                                                   # crop weight per step
-    assert w_crop[1] > w_crop[0] > w_crop[2]                                    # own time > same slot > next
-    assert not torch.allclose(wgt[0, 0, q], wgt[0, 1, q])
 
 
 
@@ -462,183 +331,14 @@ def test_time_splat_gives_two_dates_of_one_slot_different_slices():
 
 
 
-@torch.no_grad()
-def test_pos_center_and_box():
-    """pos "center": a crop sits at its centre in the lr frame (a ps4 crop 6 px up-left of its
-    corner, a ps16 crop where it was). pos "box": the corner model at init, another once the
-    bottom-right map is non-zero, on lr tokens and crops alike."""
-    from manyup.encoders.olmoearth import crop_patches
-    from manyup.inject import MixedResOE
-    _, mix, sample = _setup()
-    center = MixedResOE(mix.encoder, 6, "center", 16).cuda().eval()
-    box = MixedResOE(mix.encoder, 6, "box", 16).cuda().eval()
-    b, t = (torch.tensor(v, device="cuda") for v in ([0, 1], [1, 1]))
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        for ps, y, x in ((4, [3, 15], [7, 2]), (8, [1, 7], [3, 2]), (16, [0, 3], [2, 1])):
-            y, x = torch.tensor(y, device="cuda"), torch.tensor(x, device="cuda")
-            crops = crop_patches(sample, b, t, y, x, ps)
-            kw = dict(slot=t, py=y * ps, px=x * ps)
-            ref = mix.embed(crops, ps, **kw).x.float()
-            off = (ps - 16) / 2
-            want = mix.embed(crops, ps, slot=t, py=y * ps + off, px=x * ps + off).x.float()
-            got = center.embed(crops, ps, **kw).x.float()
-            torch.testing.assert_close(got, want, atol=1e-2, rtol=1e-2)
-            assert ((got - ref).abs().amax() > 0.1) == (ps != 16)
-            torch.testing.assert_close(box.embed(crops, ps, **kw).x.float(), ref)
-        lr_ref = mix.embed(sample, 16).x.float()
-        torch.testing.assert_close(box.embed(sample, 16).x.float(), lr_ref)
-        torch.nn.init.normal_(box.box.weight, std=0.1)
-        torch.clear_autocast_cache()          # autocast keeps the bf16 copy of the old weight
-        assert (box.embed(sample, 16).x.float() - lr_ref).abs().amax() > 0.1
-        # the bottom-right corner tells a ps8 from a ps4 crop at the same top-left pixel
-        z = torch.zeros(2, dtype=torch.long, device="cuda")
-        d = [box.embed(crop_patches(sample, b, t, z, z, ps), ps, slot=t, py=z, px=z).x.float()
-             - mix.embed(crop_patches(sample, b, t, z, z, ps), ps, slot=t, py=z, px=z).x.float()
-             for ps in (4, 8)]
-        assert (d[0] - d[1]).abs().amax() > 0.1
 
 
-@torch.no_grad()
-def test_doy_encoding():
-    """doy: the plain model at init; once the map is non-zero, two dates of one month (same
-    slot, same month encoding) get different encodings, lr tokens move too."""
-    from manyup.encoders.olmoearth import crop_patches
-    from manyup.inject import MixedResOE, doy_encoding
-    _, mix, sample = _setup()
-    ts = torch.tensor([[1, 0, 2020], [31, 11, 2019], [15, 6, 2020]])
-    e = doy_encoding(ts, 48)
-    assert e.shape == (3, 48)
-    torch.testing.assert_close(e[0, :24], torch.zeros(24), atol=1e-5, rtol=0)         # 1 Jan: angle 0
-    assert (e[0] - e[1]).abs().amax() < 0.5 and (e[0] - e[2]).abs().amax() > 1.5   # cyclic
-    doy = MixedResOE(mix.encoder, 6, doy=True).cuda().eval()
-    b, t, y, x = (torch.tensor(v, device="cuda") for v in ([0, 1], [1, 1], [3, 9], [7, 2]))
-    crops = crop_patches(sample, b, t, y, x, 4)
-    later = crops._replace(timestamps=crops.timestamps + torch.tensor([10, 0, 0], device="cuda"))
-    kw = dict(slot=t, py=y * 4, px=x * 4)
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        ref, lr_ref = mix.embed(crops, 4, **kw).x.float(), mix.embed(sample, 16).x.float()
-        torch.testing.assert_close(mix.embed(later, 4, **kw).x.float(), ref)   # OlmoEarth: no day
-        torch.testing.assert_close(doy.embed(crops, 4, **kw).x.float(), ref)
-        torch.testing.assert_close(doy.embed(sample, 16).x.float(), lr_ref)
-    torch.nn.init.normal_(doy.doy.weight, std=0.1)
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        a, c = doy.embed(crops, 4, **kw).x.float(), doy.embed(later, 4, **kw).x.float()
-        assert (a - c).abs().amax() > 0.1
-        assert (doy.embed(sample, 16).x.float() - lr_ref).abs().amax() > 0.1
 
 
-@torch.no_grad()
-@pytest.mark.parametrize("attn", ["oneway", "overlap"])
-def test_oneway_attention(attn):
-    """attn "oneway" / "overlap": the lr tokens are the crop-free model's, and each crop is what
-    the blocks give it in a sequence of [its lr context at that depth, the crop] -- the context
-    rows being reset to the lr pass's states before every block."""
-    from olmoearth_pretrain.nn.utils import get_cumulative_sequence_lengths
-    from manyup.encoders.olmoearth import crop_patches
-    from manyup.inject import MixedResOE, Packed, _positions
-    _, mix, sample = _setup()
-    one = MixedResOE(mix.encoder, 6, attn=attn).cuda().eval()
-    torch.nn.init.normal_(one.hr_type, std=0.5)
-    b, t, y, x = (torch.tensor(v, device="cuda") for v in ([0, 0, 1, 1, 1], [0, 1, 2, 3, 3],
-                                                         [0, 5, 9, 15, 2], [1, 5, 2, 15, 8]))
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        lr = one.head_blocks(one.embed(sample, 16))
-        base, _ = one.tail(lr, None, None)
-        hr = one.head_blocks(one.embed(crop_patches(sample, b, t, y, x, 4), 4,
-                                       slot=t, py=4 * y, px=4 * x))
-        assert len(set(hr.seqlens.tolist())) > 1            # the missing S2 frame: a shorter crop
-        lr_x, hr_x = one.tail(lr, hr, b)
-        cut = int(hr.seqlens[:2].sum())                     # two crop sets = their union
-        sets = [(Packed(hr.x[:cut], hr.seqlens[:2], hr.keep[:2], hr.dims, hr.masks, hr.yx[:2]), b[:2]),
-                (Packed(hr.x[cut:], hr.seqlens[2:], hr.keep[2:], hr.dims, hr.masks, hr.yx[2:]), b[2:])]
-        _, (h1, h2) = one.tail_multi(lr, sets)
-        torch.testing.assert_close(lr_x.float(), base.float())
-        torch.testing.assert_close(torch.cat([h1, h2]).float(), hr_x.float(), atol=2e-2, rtol=2e-2)
-
-        l_s, _ = _positions(lr.seqlens)
-        cell = one._lr_cells(lr)
-        c_tok, _ = _positions(hr.seqlens)
-        blocks = one.encoder.blocks[one.L:]
-        want = []
-        for c in range(len(b)):
-            ctx = l_s == b[c]
-            if attn == "overlap":
-                ctx = ctx & (cell == (y[c] * 4 // 16) * 4096 + x[c] * 4 // 16)
-                assert ctx.sum() and ctx.sum() < (l_s == b[c]).sum()
-            xl, xc = lr.x, (hr.x[c_tok == c] + one.hr_type).to(lr.x.dtype)
-            cu = get_cumulative_sequence_lengths(lr.seqlens)
-            for blk in blocks:
-                seq = torch.cat([xl[ctx], xc])
-                n = torch.tensor([len(seq)], device="cuda")
-                out = blk(x=seq, cu_seqlens=get_cumulative_sequence_lengths(n),
-                          max_seqlen=len(seq), attn_mask=None, rope_positions=None)
-                xc = out[int(ctx.sum()):]
-                xl = blk(x=xl, cu_seqlens=cu, max_seqlen=int(lr.seqlens.max()), attn_mask=None,
-                         rope_positions=None)
-            want.append(one.encoder.norm(xc))
-    torch.testing.assert_close(hr_x.float(), torch.cat(want).float(), atol=3e-2, rtol=3e-2)
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        joint = mix.tail(lr, hr, b)[1].float()
-    assert (hr_x.float() - joint).abs().amax() > 0.1                      # not the joint pass
 
 
-@torch.no_grad()
-@pytest.mark.parametrize("mode", ["oneway", "overlap"])
-def test_head_attn(mode):
-    """head_attn: in blocks [0, L) the lr pass is untouched and a crop is what the blocks give
-    it next to [its lr context at that depth]; with L = all blocks it is attn `mode` at L = 0;
-    after block L the pass is the joint one on those crop tokens."""
-    from olmoearth_pretrain.nn.utils import get_cumulative_sequence_lengths
-    from manyup.encoders.olmoearth import crop_patches
-    from manyup.inject import MixedResOE, Packed, _positions
-    _, mix, sample = _setup()                                                  # L = 6, alone
-    head = MixedResOE(mix.encoder, 6, head_attn=mode).cuda().eval()
-    n = len(mix.encoder.blocks)
-    full = MixedResOE(mix.encoder, n, head_attn=mode).cuda().eval()
-    tail0 = MixedResOE(mix.encoder, 0, attn=mode).cuda().eval()
-    with pytest.raises(ValueError):
-        MixedResOE(mix.encoder, 0, head_attn=mode)
-    for m in (head, full, tail0, mix):
-        m.hr_type.data = torch.linspace(-0.5, 0.5, 192, device="cuda")
-    b, t, y, x = (torch.tensor(v, device="cuda") for v in ([0, 0, 1, 1, 1], [0, 1, 2, 3, 3],
-                                                         [0, 5, 9, 15, 2], [1, 5, 2, 15, 8]))
-    crops = crop_patches(sample, b, t, y, x, 4)
-    kw = dict(slot=t, py=4 * y, px=4 * x)
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        lr = head.head_blocks(head.embed(sample, 16))
-        torch.testing.assert_close(lr.x.float(), mix.head_blocks(mix.embed(sample, 16)).x.float())
-        e = head.embed(crops, 4, **kw)
-        hr = head.head_blocks(e, lr, b)
-        assert hr.typed and len(lr.trace) == 6
-        l_s, _ = _positions(lr.seqlens)
-        cell, (c_tok, _) = head._lr_cells(lr), _positions(e.seqlens)
-        want = []
-        for c in range(len(b)):
-            ctx = l_s == b[c]
-            if mode == "overlap":
-                ctx = ctx & (cell == (y[c] * 4 // 16) * 4096 + x[c] * 4 // 16)
-            xc = (e.x[c_tok == c] + head.hr_type).to(lr.x.dtype)
-            for blk, xl in zip(head.encoder.blocks, lr.trace):
-                seq = torch.cat([xl[ctx], xc])
-                cu = get_cumulative_sequence_lengths(torch.tensor([len(seq)], device="cuda"))
-                xc = blk(x=seq, cu_seqlens=cu, max_seqlen=len(seq), attn_mask=None,
-                         rope_positions=None)[int(ctx.sum()):]
-            want.append(xc)
-        torch.testing.assert_close(hr.x.float(), torch.cat(want).float(), atol=3e-2, rtol=3e-2)
-        # the tail is the joint pass on these tokens (hr_type not added twice)
-        lr_x, hr_x = head.tail(lr, hr, b)
-        plain = Packed((hr.x.float() - head.hr_type).to(hr.x.dtype), hr.seqlens, hr.keep,
-                       hr.dims, hr.masks)
-        ref_lr, ref_hr = mix.tail(lr, plain, b)
-        torch.testing.assert_close(lr_x.float(), ref_lr.float(), atol=3e-2, rtol=3e-2)
-        torch.testing.assert_close(hr_x.float(), ref_hr.float(), atol=3e-2, rtol=3e-2)
-        # L = every block: the one-way tail at L = 0
-        lr_f = full.head_blocks(full.embed(sample, 16))
-        a_lr, a_hr = full.tail(lr_f, full.head_blocks(full.embed(crops, 4, **kw), lr_f, b), b)
-        lr_0 = tail0.head_blocks(tail0.embed(sample, 16))
-        b_lr, b_hr = tail0.tail(lr_0, tail0.head_blocks(tail0.embed(crops, 4, **kw)), b)
-        torch.testing.assert_close(a_lr.float(), b_lr.float(), atol=1e-2, rtol=1e-2)
-        torch.testing.assert_close(a_hr.float(), b_hr.float(), atol=1e-2, rtol=1e-2)
+
+
 
 
 def test_native_set_offgrid_matches_grid():

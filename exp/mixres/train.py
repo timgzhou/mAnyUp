@@ -44,8 +44,7 @@ def step(model, selector, batch):
     """One batch -> (logits, auxiliary loss or None, crops)."""
     ctx = Context.from_batch(model, batch)
     sel = selector(ctx)
-    reuse = (model.reuses_pass                                     # inference: embed once
-             or (not model.training and not torch.is_grad_enabled()))
+    reuse = not model.training and not torch.is_grad_enabled()    # inference: embed once
     if reuse and ctx.seasons is not None and n_crops(sel.plan) == 0:
         return ctx.out0.logits, sel.aux, 0      # no windows: the coarse pass IS the output
     out = model(batch.ms, batch.ss, batch.season, batch.present, sel.plan, sel.logw,
