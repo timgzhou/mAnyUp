@@ -66,7 +66,7 @@ JOIN = True         # MiSTR's q_s points joined by a line (the paper figure: lon
 LABEL_PT = None     # point label size in pt (the paper figure); None: scaled by K
 XM = "gmacs"        # the x axis: GMACs, or a measured column of exp.mistr.bench_speed (main --x)
 X_COL = {"mem": "peak_mem_gb", "speed": "samples_per_s"}
-X_LABEL = {"gmacs": "GMACs per sample", "mem": "peak memory (GB)",
+X_LABEL = {"gmacs": "GMACs/sample", "mem": "peak memory (GB)",
            "speed": "throughput (samples/s)"}
 
 def rows(task):
@@ -394,7 +394,7 @@ FIGS = {   # name -> datasets, grid, figsize, title
 }
 
 
-def draw_paper(name):
+def draw_paper(name, out=None):
     """The paper version of a figure, one row across the CVPR text width (6.875 in): tall
     panels, no title, a few fixed points named, MiSTR's resolution pairs (colour) and the fixed-resolution models in legends below."""
     global K, LABEL_PS, JOIN, LABEL_PT
@@ -406,13 +406,13 @@ def draw_paper(name):
                          "xtick.labelsize": 8, "ytick.labelsize": 8,
                          "font.family": ["Liberation Serif", "DejaVu Sans"],
                          "mathtext.fontset": "stix", "pdf.fonttype": 42}):
-        fig, axes = plt.subplots(1, len(specs), figsize=(6.875, 3.75), facecolor=rp.SURFACE,
+        fig, axes = plt.subplots(1, len(specs), figsize=(6.875, 3.1), facecolor=rp.SURFACE,
                                  squeeze=False)
         fams = set()
         for ax, spec in zip(axes.flatten(), specs):
             ax.set_facecolor(rp.SURFACE)
             panel(ax, *spec)
-            ax.set_box_aspect(1.6)
+            ax.set_box_aspect(1.2)
             ax.margins(0.1)      # (room for the labels of the end points)
             lo, hi = ax.get_xlim()
             ax.set_xlim(lo / 1.8, hi * 2.6) if XM == "speed" else ax.set_xlim(lo, hi * 3.2)
@@ -439,7 +439,7 @@ def draw_paper(name):
         star = dict(marker="*", ls="none", ms=13 * K, mew=0)
         h = [plt.Line2D([], [], color=PAIR_COL[k], **star) for k in PAIRS]
         leg = fig.legend(h, [pair_name(*k).replace("+", "$ & $") for k in PAIRS],
-                         loc="lower left", borderaxespad=0, ncol=3, frameon=False,
+                         loc="upper left", borderaxespad=0, ncol=3, frameon=False,
                          title="\u2605 MiSTR (ours)", title_fontproperties={"weight": "bold"},
                          alignment="left", handlelength=1.2, columnspacing=1.2)
         fig.add_artist(leg)
@@ -451,7 +451,7 @@ def draw_paper(name):
                                     lw=1.2 * K, mfc=rp.INK if filled else rp.SURFACE,
                                     alpha=0.75))
                 lab.append(label.replace("fixed resolution, ", ""))
-        leg2 = fig.legend(h, lab, loc="lower left", borderaxespad=0, frameon=False,
+        leg2 = fig.legend(h, lab, loc="upper left", borderaxespad=0, frameon=False,
                           title="fixed-res baselines", title_fontproperties={"weight": "bold"},
                           alignment="left", handlelength=2.6)
         r = fig.canvas.get_renderer()
@@ -460,10 +460,10 @@ def draw_paper(name):
         w1, w2 = (to_fig.transform_bbox(lg.get_window_extent(r)).width for lg in (leg, leg2))
         gap = 0.05
         left = (span.x0 + span.x1 - w1 - gap - w2) / 2
-        leg.set_bbox_to_anchor((left, 0.0), transform=fig.transFigure)
-        leg2.set_bbox_to_anchor((left + w1 + gap, 0.0), transform=fig.transFigure)
+        leg.set_bbox_to_anchor((left, span.y0 - 0.02), transform=fig.transFigure)
+        leg2.set_bbox_to_anchor((left + w1 + gap, span.y0 - 0.02), transform=fig.transFigure)
         # paper figure (GMACs) -> pdf in figures/paper; mem / speed siblings -> png
-        out = (Path("figures/paper/03_MiSTR-result.pdf")      # (Overleaf figs/ name)
+        out = Path(out) if out else (Path("figures/paper/03_MiSTR-result.pdf")  # (Overleaf name)
                if XM == "gmacs" else
                Path(f"figures/datasets_tradeoff_{name}{XT.replace('-', '_')}_{XM}.png"))
         fig.savefig(out, dpi=None if out.suffix == ".pdf" else 300, facecolor=rp.SURFACE,

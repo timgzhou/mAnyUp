@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source env_setup/env_olmo.sh >/dev/null 2>&1
 export EMAIL=
-EXC=kn159,kn153,kn117,kn104,kn101,kn001,kn161,kn112,kn140,kn088,kn010,kn029
+EXC=kn159,kn153,kn117,kn104,kn101,kn001,kn161,kn112,kn140,kn088,kn010,kn029,kn131   # kn131: no libmpi, torch import fails (7556082)
 SLOTS=${SLOTS:-12}
 # PLANTEUR: 128G so the page cache holds its ~83 GB train split after epoch 1 (store reads 2x
 # faster warm: 165 -> 80 ms per 32 tiles, job 7545340, 2026-11-12). YieldSAT too: at 64G its

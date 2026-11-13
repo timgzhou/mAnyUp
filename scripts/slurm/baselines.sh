@@ -29,7 +29,7 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source env_setup/env_olmo.sh >/dev/null 2>&1
 export EMAIL=
-EXC=kn159,kn153,kn117,kn104,kn101,kn001,kn161,kn112,kn140,kn088,kn010,kn029
+EXC=kn159,kn153,kn117,kn104,kn101,kn001,kn161,kn112,kn140,kn088,kn010,kn029,kn131   # kn131: no libmpi, torch import fails (7556082)
 sub() {   # sub <job name> <dependency or ""> <module> <args...> -> prints the job id
   local name=$1 dep=$2; shift 2
   local cmd=(sbatch --parsable -J "$name" --time=3:00:00 --cpus-per-task=8 --exclude=$EXC

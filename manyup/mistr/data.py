@@ -287,7 +287,14 @@ class GPULoader:
 
 def gpu_loader(task: Task, split: str, batch_size: int, num_workers: int, shuffle: bool,
                epoch_samples: int = 0) -> GPULoader:
-    """As manyup.mistr.data_cpu.loader (no date crops), composited on the GPU."""
+    """As manyup.mistr.data_cpu.loader (no date crops), composited on the GPU -- or read from
+    the split's stored composites when built (manyup.mistr.cache; MISTR_NO_CACHE=1: live)."""
+    import os
+    from manyup.mistr import cache
+    if (cache.exists(task.name, split) and not os.environ.get("MISTR_NO_CACHE")
+            and not epoch_samples):
+        print(f"data: stored composites {cache.cache_dir(task.name, split)}", flush=True)
+        return cache.CachedLoader(task.name, split, batch_size, shuffle)
     # (raw batches are many large tensors: fd passing runs out of descriptors at 8 workers)
     torch.multiprocessing.set_sharing_strategy("file_system")
     ds = RawPaired(task, split)

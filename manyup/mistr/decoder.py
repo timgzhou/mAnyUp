@@ -9,6 +9,14 @@ from torch import nn
 LR_PS, LOOKUP_PS = 16, 4
 
 
+def take(t: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
+    """t[idx] for a long index tensor into dim 0, through index_select: its backward is an
+    index_add, where t[idx]'s (a sorted accumulate) crawls when one row is gathered many times --
+    the padded (B, Q, M) slots all read row 0, ~1.3 s per training step with split windows
+    (2026-11-13). Same values; the padded slots' gradients are exact zeros, so the sum is too."""
+    return t.index_select(0, idx.reshape(-1)).view(*idx.shape, *t.shape[1:])
+
+
 class AttentionPoolDecoder(nn.Module):
     """--readout native_set: native_attn_logits as a per-cell SET, so any number of crops of
     any kind (month composites, single dates, several per cell) fit without a month grid --
@@ -177,10 +185,10 @@ class AttentionPoolDecoder(nn.Module):
             idx = idx.view(B, Q, M)
             ok = idx >= 0
             safe = idx.clamp(min=0)
-            logs.append(crop[safe] * ok[..., None, None])
-            acts.append(c_a[safe].masked_fill(~ok, float("-inf")))
+            logs.append(take(crop, safe) * ok[..., None, None])
+            acts.append(take(c_a, safe).masked_fill(~ok, float("-inf")))
             cover = torch.cat([torch.ones(B, Q, NS, c * c, dtype=torch.bool, device=dev),
-                               cov_e[safe] & ok[..., None]], 2)                  # (B, Q, K, c*c)
+                               take(cov_e, safe) & ok[..., None]], 2)                  # (B, Q, K, c*c)
         elif N:
             size = hr_size if hr_size is not None else torch.ones_like(b)
             maps = linear(hr.float()).view(N, C, self.lr_px, self.lr_px)       # (N, C, 16, 16)
@@ -214,8 +222,8 @@ class AttentionPoolDecoder(nn.Module):
             idx = idx.view(B, Q, M)
             ok = idx >= 0
             safe = idx.clamp(min=0)
-            logs.append(crop[safe])                                             # (B, Q, M, C, c*c)
-            acts.append(c_a[safe].masked_fill(~ok, float("-inf")))              # (B, Q, M)
+            logs.append(take(crop, safe))                                           # (B, Q, M, C, c*c)
+            acts.append(take(c_a, safe).masked_fill(~ok, float("-inf")))              # (B, Q, M)
         a = torch.cat(acts, 2)                                                  # (B, Q, K)
         cand = torch.cat(logs, 2)                                               # (B, Q, K, C, c*c)
         prob = self.mean and C > 1
