@@ -9,3 +9,10 @@ run any of it, check out the tag `pre-mistr-cleanup` (2026-11-13), where it last
 - `mixres_probes/`  one-off probes and checks of manyup.mixres. check_fixed (legacy fixed
                     checkpoints re-evaluated by the new code: all 52 matched, 2026-11-12) and
                     check_coarse_head passed before the cleanup.
+- `legacy_finetune_inject/`  exp/upsamplers/finetune_inject.py (the pre-restructure monolith),
+                    learned_select.py and the scripts built on them; manyup/mixres
+                    residual / lossup / sign scorers. The fixed baselines now train in the new
+                    code (RunConfig.fixed); its checkpoints re-evaluate equal (check_fixed).
+- `scripts_slurm/`  launchers of finished experiment rounds.
+- `viz/`            figure scripts no paper figure uses (old rounds, the AnyUp-era plots).
+- `results/`        an old result backup and the APT octree calibration.
