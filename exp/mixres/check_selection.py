@@ -10,6 +10,10 @@ exp.mixres.record_reference (MiSTR S16+S8 / S8+S4, seeded weights):
     time_extra 0.2                 ~1.2 steps per picked window (within 0.1)
 
     python -m exp.mixres.check_selection [--tasks pastis biomassters]
+
+Not bit-exact ACROSS processes: bf16 matmuls land in one of two rounding states per process
+(cuBLAS kernel choice, 2026-11-13), which flips near-tied window picks. To compare two code
+versions, record and check in one process: exp.mixres.compare_with_tag.
 """
 import argparse
 import sys

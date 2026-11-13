@@ -9,6 +9,10 @@ loss moves in its last digits (bf16 training-mode nondeterminism), hence loss_to
 
 A refactor that renames config fields or model keys adds the translation to `translate` (old
 reference -> current names); nothing else here should need to change.
+
+Not bit-exact ACROSS processes: bf16 matmuls land in one of two rounding states per process
+(cuBLAS kernel choice, 2026-11-13), which flips near-tied window picks. To compare two code
+versions, record and check in one process: exp.mixres.compare_with_tag.
 """
 import argparse
 import sys

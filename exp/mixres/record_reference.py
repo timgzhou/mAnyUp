@@ -12,6 +12,10 @@ the final recipe) it saves, self-contained, so a renamed code base can reload th
     python -m exp.mixres.record_reference [--tasks ...] [--batches 2]
 
 Weights are saved rather than re-derived from a seed: removing a module changes the RNG order.
+
+Not bit-exact ACROSS processes: bf16 matmuls land in one of two rounding states per process
+(cuBLAS kernel choice, 2026-11-13), which flips near-tied window picks. To compare two code
+versions, record and check in one process: exp.mixres.compare_with_tag.
 """
 import argparse
 import json

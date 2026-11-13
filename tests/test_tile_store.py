@@ -9,6 +9,8 @@ from exp.common.tasks import TASKS
 from manyup.data import All
 from manyup.data.tile_store import TileStoreDataset, build_tile_store, store_name
 
+# the tasks with a tile store of their own (variants such as pastis_clean share their base
+# task's store; yieldsat / geoidseries read packed memmaps): native samples to build
 NATIVES = {"pastis": 2, "planteur": 2, "planteur_s2": 2, "biomassters": 1, "geoidflood": 40}
 
 
@@ -19,7 +21,7 @@ def _raw_or_skip(task, split):
         pytest.skip(f"{task.name} raw data not available: {e}")
 
 
-@pytest.mark.parametrize("name", list(TASKS))
+@pytest.mark.parametrize("name", list(NATIVES))
 def test_store_samples_equal_raw_samples(name, tmp_path):
     task = TASKS[name]
     src = _raw_or_skip(task, "val")

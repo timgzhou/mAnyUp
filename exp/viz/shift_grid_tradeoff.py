@@ -11,7 +11,20 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker
 import pandas as pd
 
-from exp.upsamplers.finetune_inject import TILE, shifted_count
+TILE = 64
+
+
+def shifted_positions(P: int, S: int) -> list[int]:
+    """Top-left pixel (one axis) of the P px windows centred on every cell of the HALF-SHIFTED
+    grid of stride S (centres 0, S, ... 64; the first and last hang out of the tile by half,
+    zero-padded): the layout of the legacy finetune_inject --shift_stride runs (round 47)."""
+    return [S * k - P // 2 for k in range(TILE // S + 1)]
+
+
+def shifted_count(P: int, S: int) -> int:
+    """Shifted-grid windows per month, less those on the patch grid in both axes."""
+    pos = shifted_positions(P, S)
+    return len(pos) ** 2 - sum(p % P == 0 for p in pos) ** 2
 
 TASKS = {"pastis": ("PASTIS", "mIoU", True), "biomassters": ("BioMassters", "RMSE", False),
          "yieldsat_raw": ("YieldSAT", "RMSE", False)}
@@ -49,7 +62,6 @@ def layout(ax, P=16):
     """The 64 px tile with the P px patch centres: on the patch grid (16 for P = 16) and on the
     half-shifted grid (25), whose windows overlap four on-grid patches each and hang out of
     the tile at its edges, where the missing pixels are zero padding."""
-    from exp.upsamplers.finetune_inject import shifted_positions
     pad, h = P // 2, P // 2
     on = [P * k + h for k in range(TILE // P)]                     # centres 8, 24, 40, 56
     off = [p + h for p in shifted_positions(P, P)]                 # centres 0, 16, ..., 64
