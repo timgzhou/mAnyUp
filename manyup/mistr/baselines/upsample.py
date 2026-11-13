@@ -66,7 +66,7 @@ class UpsampleModel(BaselineModel):
 
     def _inputs(self, ms, ss, season, present):
         ms, ss, season, present = super()._inputs(ms, ss, season, present)
-        self._guide = rgb_frames(self.task, ss, self.cfg.lr_patch)
+        self._guide = rgb_frames(self.task, ss, self.cfg.coarse_patch)
         return ms, ss, season, present
 
     def _predictions(self, lr_F, hr_F, plans, season, present, months):
@@ -76,7 +76,7 @@ class UpsampleModel(BaselineModel):
         P, lo = self._guide.shape[-1], self.lo
         cls = self.task.kind == "classification"
         z = F.pad(z.softmax(1) if cls else z, (lo,) * 4, mode="replicate")
-        low = F.avg_pool2d(z, self.cfg.lr_patch)
+        low = F.avg_pool2d(z, self.cfg.coarse_patch)
         w = (months > 0).float()[:, :, None, None, None]
         guide = percentile_per_image((self._guide * w).sum(1) / w.sum(1))
         if self.run_cfg.baseline.upsampler == "upa":

@@ -3,18 +3,18 @@
 From the model's coarse pass (CoarsePass.out0), a WindowSelector picks
     where   which crop windows of the tile: those whose coarse-prediction uncertainty is above one
             global threshold (the (1 - q) quantile of the training batches, refit on val before
-            testing; q = select.quadrant.q_s); alternatives: random / grid / oracle windows,
+            testing; q = select.percentage); alternatives: random / grid / oracle windows,
             q x the windows of each sample
     when    each picked window's months: those of the coarse step the decoder attends to most
             there; alternatives: the step whose own map has the lowest entropy / label loss
             (oracle), a random step, every month
-    extra   (select.quadrant.time_extra) the next step of the most uncertain picked windows too,
-            time_extra more (window, step) pairs per picked window on average, by a second
+    extra   (select.extra_steps) the next step of the most uncertain picked windows too,
+            extra_steps more (window, step) pairs per picked window on average, by a second
             global threshold
 and returns the Windows the model encodes. Windows tile the 64 px tile on their own grid (padded
 and centred when the crop size does not divide 64, as the coarse tokens are).
 
-The warm-up stage (train.stage1_epochs) uses a WarmupSelector: a lattice of windows (WarmupLattice),
+The warm-up stage (train.warmup) uses a WarmupSelector: a lattice of windows (WarmupLattice),
 scored by the label loss of the coarse prediction (oracle) or at random, the top n of each
 sample, every present month.
 
@@ -98,7 +98,7 @@ def season_maps(model: MiSTR, lr_F: torch.Tensor) -> torch.Tensor:
     hp = getattr(model, "head_px", LR_PS)      # (model.coarse_head: the coarse patch)
     C = lin.out_features // hp ** 2
     m = lin(lr_F).view(-1, C, hp, hp)
-    P = model.cfg.lr_patch
+    P = model.cfg.coarse_patch
     if P < hp:
         m = F.avg_pool2d(m, hp // P) if hp % P == 0 else F.adaptive_avg_pool2d(m, P)
     m = rearrange(m, "(b s gh gw) c i j -> (b s) c (gh i) (gw j)", s=NS, gh=gh, gw=gw)
@@ -187,27 +187,26 @@ class WindowThreshold(nn.Module):
 
 
 class WindowSelector:
-    """where x when (+ extra steps) on the crop windows' grid; see the module docstring.
-    cfg: config.QuadrantConfig (q_s, where, when, time_extra, q_s_set / tx_set)."""
+    """where x when (+ extra steps) on the windows' grid; see the module docstring.
+    cfg: config.SelectConfig."""
 
-    def __init__(self, crop_px: int, cfg, lr_patch: int, device=None):
-        self.crop_px, self.cfg, self.lr_patch = crop_px, cfg, lr_patch
+    def __init__(self, window_px: int, cfg, coarse_patch: int, device=None):
+        self.window_px, self.cfg, self.coarse_patch = window_px, cfg, coarse_patch
         if cfg.where not in WHERE or cfg.when not in WHEN:
-            raise ValueError(f"select.quadrant where {cfg.where!r} / when {cfg.when!r}: "
-                             f"{WHERE} / {WHEN}")
+            raise ValueError(f"select.where {cfg.where!r} / when {cfg.when!r}: {WHERE} / {WHEN}")
         # a patch that does not divide the tile (ps6 coarse tokens, 12 px windows) tiles it
         # padded, centred, to whole patches (66 / 72 px; OneWayEncoder.embed pads the coarse tokens
         # the same way)
-        self.lo = self.frame_lo(lr_patch)
+        self.lo = self.frame_lo(coarse_patch)
         # nested: the windows tile each coarse cell (ps16 / ps8 with 8 / 4 px windows); else
         # each window reads the coarse cell under its centre
-        self.nested = lr_patch % crop_px == 0 and self.frame_lo(crop_px) == self.lo
-        self.extra = bool(cfg.time_extra or cfg.tx_set)
+        self.nested = coarse_patch % window_px == 0 and self.frame_lo(window_px) == self.lo
+        self.extra = bool(cfg.extra_steps or cfg.extra_steps_choices)
         if self.extra and cfg.when != "attention":
-            raise ValueError("select.quadrant.time_extra: with when attention only")
-        self.q_set = [float(v) for v in cfg.q_s_set.split(",") if v]
-        self.t_set = [float(v) for v in cfg.tx_set.split(",") if v]
-        self.tx = cfg.time_extra    # this batch's time_extra (training may draw it from tx_set)
+            raise ValueError("select.extra_steps: with when attention only")
+        self.q_set = [float(v) for v in cfg.percentage_choices.split(",") if v]
+        self.t_set = [float(v) for v in cfg.extra_steps_choices.split(",") if v]
+        self.tx = cfg.extra_steps    # this batch's extra_steps (training may draw it from the choices)
         self.state = WindowThreshold(extra=self.extra).to(device)
         self.last = {}
 
@@ -230,22 +229,22 @@ class WindowSelector:
 
     def cell_of_window(self, n_windows: int, gh: int, device) -> torch.Tensor:
         """(n_windows,) the coarse cell (0..gh-1) under each window's centre."""
-        cp = self.crop_px
+        cp = self.window_px
         c = (torch.arange(n_windows, device=device) * cp + cp / 2 - self.frame_lo(cp)
              + self.lo)                                     # centre in the coarse tokens' frame
-        return (c // self.lr_patch).long().clamp(0, gh - 1)
+        return (c // self.coarse_patch).long().clamp(0, gh - 1)
 
     def _up(self, gh: int, device):
         """coarse-cell maps (..., gh, gh) -> the windows' grid (..., G, G)."""
-        f = self.lr_patch // self.crop_px
+        f = self.coarse_patch // self.window_px
         if self.nested:
             return lambda m: m.repeat_interleave(f, -2).repeat_interleave(f, -1)
-        ci = self.cell_of_window(-(-TILE // self.crop_px), gh, device)
+        ci = self.cell_of_window(-(-TILE // self.window_px), gh, device)
         return lambda m: m[..., ci, :][..., ci]
 
     def window_uncertainty(self, ctx) -> torch.Tensor:
         """(B, G, G) the mean coarse-prediction uncertainty over each window."""
-        return self.pool(spatial_uncertainty(ctx), self.crop_px)
+        return self.pool(spatial_uncertainty(ctx), self.window_px)
 
     def threshold_values(self, ctx) -> torch.Tensor:
         """The window uncertainties the global threshold applies to, flat (val refit)."""
@@ -283,7 +282,7 @@ class WindowSelector:
             if ctx.target is None:
                 raise ValueError("when oracle: no label in the context")
             px = pixel_label_loss(m, ctx.target.repeat_interleave(ctx.NS, 0))
-        return (-self.pool(px, self.crop_px)).view(ctx.B, ctx.NS, G, G).masked_fill(~used, NEG)
+        return (-self.pool(px, self.window_px)).view(ctx.B, ctx.NS, G, G).masked_fill(~used, NEG)
 
     def picked_windows(self, ctx, u_s, q) -> torch.Tensor:
         """(B, G, G) bool: where."""
@@ -305,7 +304,7 @@ class WindowSelector:
         else:                   # oracle: the coarse prediction's label loss
             if ctx.target is None:
                 raise ValueError("where oracle: no label in the context")
-            s = self.pool(pixel_label_loss(ctx.out0.prediction.float(), ctx.target), self.crop_px)
+            s = self.pool(pixel_label_loss(ctx.out0.prediction.float(), ctx.target), self.window_px)
         return topk_mask(s[:, None], k)[:, 0]
 
     def extra_candidates(self, u_s, hs, rank):
@@ -325,7 +324,7 @@ class WindowSelector:
         """(candidate scores, candidates per picked window) of one batch under the current
         window threshold (exp.mistr.train val_threshold refits tab_x on val)."""
         u_s = self.window_uncertainty(ctx)
-        hs = self.picked_windows(ctx, u_s, self.cfg.q_s)
+        hs = self.picked_windows(ctx, u_s, self.cfg.percentage)
         r, _ = self.attention_ranking(ctx)
         cand, score, _, unit = self.extra_candidates(u_s, hs, self._up(r.shape[-1], r.device)(r))
         return score[cand].float(), float(cand.sum()) / max(unit, 1.0)
@@ -337,10 +336,10 @@ class WindowSelector:
         G = u_s.shape[-1]
         if training and q.where == "uncertainty":
             self.state.update(u_s)
-        qs = q.q_s
+        qs = q.percentage
         if training and self.q_set:
             qs = self.q_set[int(torch.randint(len(self.q_set), ()))]
-        self.tx = q.time_extra
+        self.tx = q.extra_steps
         if training and self.t_set:
             self.tx = self.t_set[int(torch.randint(len(self.t_set), ()))]
         hs = self.picked_windows(ctx, u_s, qs)
@@ -371,15 +370,15 @@ class WindowSelector:
             top = (r.argsort(1, descending=True).argsort(1) < 1) & torch.isfinite(r)
             sg = ctx.season.clamp(min=0)[:, :, None, None].expand(B, T, G, G)
             hr = hs[:, None] & top.gather(1, sg) & valid[:, :, None, None]
-        plan = Windows.from_grid(hr, self.crop_px)
-        lo_c = self.frame_lo(self.crop_px)
+        plan = Windows.from_grid(hr, self.window_px)
+        lo_c = self.frame_lo(self.window_px)
         mask = None
         if lo_c or not self.nested:     # the windows' padded frame -> the tile (edges clamped)
             plan = plan.shifted(-lo_c)
         else:
-            g = TILE // self.crop_px
+            g = TILE // self.window_px
             mask = hr.repeat_interleave(H // g, 2).repeat_interleave(H // g, 3)  # (B, T, 16, 16)
-        self.last = {**self.last, "q_s": qs, "windows": float(hs.sum()) / hs.numel()}
+        self.last = {**self.last, "percentage": qs, "windows": float(hs.sum()) / hs.numel()}
         return Selection(plan, mask)
 
 
@@ -420,18 +419,18 @@ class WarmupLattice:
 
 class WarmupSelector:
     """The warm-up: the top n candidate windows of each sample, every present month, scored by
-    the coarse prediction's label loss (scorer "label", the location oracle) or at random."""
+    the coarse prediction's label loss (scorer "oracle", the location oracle) or at random."""
 
     def __init__(self, geometry: WarmupLattice, scorer: str, n: int):
-        if scorer not in ("label", "random"):
-            raise ValueError(f"warm-up scorer {scorer!r}: label | random")
+        if scorer not in ("oracle", "random"):
+            raise ValueError(f"warm-up scorer {scorer!r}: oracle | random")
         self.geo, self.kind, self.n = geometry, scorer, n
 
     def modules(self) -> list:
         return []
 
     def window_scores(self, ctx) -> torch.Tensor:
-        if self.kind == "label":
+        if self.kind == "oracle":
             if ctx.target is None:
                 raise ValueError("warm-up oracle: no target in the context")
             out0 = ctx.out0             # (the coarse pass runs outside autocast)
@@ -448,13 +447,12 @@ class WarmupSelector:
         return Selection(Windows.from_mask(mask, self.geo.crop_px, self.geo.loc_px), mask)
 
 
-def build_selector(cfg, model: MiSTR, example=None):
-    """config.SelectConfig -> the method's WindowSelector (select.quadrant), or the warm-up
-    WarmupSelector (scorer label / random, allocator top, a loc_stride lattice)."""
-    if cfg.quadrant is not None:
-        return WindowSelector(cfg.crop_px, cfg.quadrant, model.cfg.lr_patch, model.device)
-    if cfg.allocator != "top" or cfg.loc_stride is None:
-        raise ValueError("selectors: select.quadrant, or the warm-up (scorer label / random, "
-                         "allocator top, loc_stride set); other selectors are archived "
-                         "(git tag pre-mistr-cleanup)")
-    return WarmupSelector(WarmupLattice(cfg.crop_px, cfg.loc_stride), cfg.scorer, cfg.n)
+def build_selector(cfg, window_px: int, model: MiSTR) -> WindowSelector:
+    """config.SelectConfig -> the method's window selector."""
+    return WindowSelector(window_px, cfg, model.cfg.coarse_patch, model.device)
+
+
+def build_warmup(kind: str, window_px: int, n: int) -> WarmupSelector:
+    """The warm-up selector: n windows of a window_px lattice (stride window_px) per sample,
+    by the label oracle (kind "oracle") or at random."""
+    return WarmupSelector(WarmupLattice(window_px, window_px), kind, n)

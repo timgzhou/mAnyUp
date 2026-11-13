@@ -31,9 +31,9 @@ from exp.olmoearth.train import (FREEZE_EPOCH_FRACTION, SCHEDULER_COOLDOWN,  # n
                                  _append, _brief)
 from manyup.mistr import load_legacy  # noqa: E402
 from manyup.mistr.baselines import build_model, build_selector_for  # noqa: E402
-from manyup.mistr.config import RunConfig, apply_overrides, from_dict  # noqa: E402
+from manyup.mistr.config import ENCODER_ATTN, RunConfig, apply_overrides, load  # noqa: E402
 from manyup.mistr.data_cpu import loader  # noqa: E402
-from manyup.mistr.selection import CoarsePass, WindowSelector, build_selector  # noqa: E402
+from manyup.mistr.selection import CoarsePass, WindowSelector, build_warmup  # noqa: E402
 
 
 def n_crops(plan) -> int:
@@ -135,18 +135,16 @@ def flat(d: dict, pre: str = "") -> dict:
     return out
 
 
-def set_attn(model, attn: str):
-    """Switch who attends to whom in the crop pass (the weights are shared by every mode)."""
-    model.mix.attn = attn
-    model.cfg = replace(model.cfg, attn=attn)
+def set_attn(model, attention: str):
+    """Switch who attends to whom (config.ATTENTION; the weights are shared by every mode)."""
+    model.mix.attn = ENCODER_ATTN[attention]
+    model.cfg = replace(model.cfg, attention=attention)
 
 
-def oracle_selector(cfg: RunConfig, model, example):
-    """The warm-up stage's selector: the location oracle at stage1_n windows of the crop
-    lattice, every present month (train.stage1_scorer random: the same windows at random)."""
-    s = replace(cfg.select, scorer=cfg.train.stage1_scorer, allocator="top", n=cfg.train.stage1_n,
-                loc_stride=cfg.select.crop_px, quadrant=None)
-    return build_selector(s, model, example)
+def warmup_selector(cfg: RunConfig):
+    """The warm-up's selector: train.warmup_windows windows of the window lattice per sample,
+    by the label oracle (train.warmup oracle) or at random, every present month."""
+    return build_warmup(cfg.train.warmup, cfg.model.window_px, cfg.train.warmup_windows)
 
 
 def run(cfg: RunConfig) -> dict:
@@ -161,23 +159,18 @@ def run(cfg: RunConfig) -> dict:
         return {}
     torch.manual_seed(tc.seed)
     model = build_model(task, cfg).cuda()
-    if tc.init_ckpt:
-        unused = load_legacy(model, tc.init_ckpt)
-        print(f"warm start from {tc.init_ckpt} (unused keys: {len(unused)})")
-        if not cfg.model.hr_type:   # a checkpoint trained with the crop embedding: dropped here
+    if tc.init_from:
+        unused = load_legacy(model, tc.init_from)
+        print(f"warm start from {tc.init_from} (unused keys: {len(unused)})")
+        if not cfg.model.type_embedding:    # a checkpoint trained with it: dropped here
             model.mix.hr_type.data.zero_()
     bs = tc.batch_size or task.batch_size[16]
-    dates = cfg.select.level2 is not None and cfg.select.level2.source == "dates"
-    if tc.gpu_data and dates:
-        raise ValueError("train.gpu_data: not with date crops")
     if tc.gpu_data:
         from manyup.mistr.data import gpu_loader
-        dl = {s: gpu_loader(task, s, bs, tc.num_workers, s == "train",
-                            tc.epoch_samples if s == "train" else 0)
+        dl = {s: gpu_loader(task, s, bs, tc.num_workers, s == "train")
               for s in ("train", "val", "test")}
     else:
-        dl = {s: loader(task, s, bs, tc.num_workers, s == "train", dates,
-                        tc.epoch_samples if s == "train" else 0)
+        dl = {s: loader(task, s, bs, tc.num_workers, s == "train")
               for s in ("train", "val", "test")}
     b0 = next(iter(dl["val"]))
     example = (b0.ms, b0.ss)
@@ -190,9 +183,9 @@ def run(cfg: RunConfig) -> dict:
         model.requires_grad_(False)
         if tc.epochs and not len(nets):
             raise ValueError("train.freeze_model with epochs > 0: the selector has nothing to train")
-    S1 = tc.stage1_epochs           # warm-up: epochs [0, S1) the location oracle
-    oracle = oracle_selector(cfg, model, example) if S1 else None
-    stage_attn = lambda e: tc.stage1_attn if e < S1 else cfg.model.attn       # noqa: E731
+    S1 = tc.warmup_epochs if tc.warmup != "none" else 0     # warm-up: epochs [0, S1)
+    oracle = warmup_selector(cfg) if S1 else None
+    stage_attn = lambda e: tc.warmup_attention if e < S1 else cfg.model.attention  # noqa: E731
 
     def make_opt(warm: bool):
         if tc.freeze_model:
@@ -214,7 +207,7 @@ def run(cfg: RunConfig) -> dict:
                                       factor=SCHEDULER_FACTOR, patience=SCHEDULER_PATIENCE,
                                       cooldown=SCHEDULER_COOLDOWN)
 
-    freeze_epochs = (tc.epochs if tc.head_only else 0 if tc.init_ckpt
+    freeze_epochs = (tc.epochs if tc.head_only else 0 if tc.init_from
                      else math.ceil(FREEZE_EPOCH_FRACTION * (S1 or tc.epochs)))
     loss_fn = task.loss().cuda()
     backbone = model.mix.encoder
@@ -227,7 +220,7 @@ def run(cfg: RunConfig) -> dict:
     if state_path.exists():
         st = torch.load(state_path, map_location="cpu", weights_only=False)
         start = st["epoch"]
-    opt, sched = make_opt((bool(tc.init_ckpt) and not tc.head_only) or bool(S1 and start > S1))   # (= S1: the loop restarts it)
+    opt, sched = make_opt((bool(tc.init_from) and not tc.head_only) or bool(S1 and start > S1))   # (= S1: the loop restarts it)
     set_attn(model, stage_attn(start))
     if state_path.exists():
         model.load_state_dict(st["model"]["model"])
@@ -246,16 +239,16 @@ def run(cfg: RunConfig) -> dict:
             return {}
         if S1 and epoch == S1:      # stage 2: the configured selector, a warm restart
             opt, sched = make_opt(True)
-            set_attn(model, cfg.model.attn)
-            print(f"epoch {epoch + 1}: stage 2 (selector {cfg.select.scorer}"
-                  f"{' quadrant' if cfg.select.quadrant else ''}, attn {cfg.model.attn}), "
-                  f"optimizer restarted, lr {tc.lr * UNFREEZE_LR_FACTOR:g}", flush=True)
+            set_attn(model, cfg.model.attention)
+            print(f"epoch {epoch + 1}: warm-up over (selector {cfg.select.where} x "
+                  f"{cfg.select.when}, attention {cfg.model.attention}), optimizer restarted, "
+                  f"lr {tc.lr * UNFREEZE_LR_FACTOR:g}", flush=True)
         active = oracle if S1 and epoch < S1 else selector
         e0 = time.time()
         torch.manual_seed(tc.seed + epoch)
         tuning = epoch >= freeze_epochs and not tc.freeze_model
         backbone.requires_grad_(tuning)
-        if epoch == freeze_epochs and not tc.init_ckpt:  # (never under head_only)
+        if epoch == freeze_epochs and not tc.init_from:  # (never under head_only)
             for g in opt.param_groups:
                 g["lr"] = tc.lr * UNFREEZE_LR_FACTOR
             print(f"epoch {epoch + 1}: backbone unfrozen, lr -> {tc.lr * UNFREEZE_LR_FACTOR:g}")
@@ -329,25 +322,25 @@ def run(cfg: RunConfig) -> dict:
                     "selector": best_state["selector"]}, f"checkpoints/{name}.pt")
     row = {"job": os.environ.get("SLURM_JOB_ID", ""), "run": name, **flat(cfg.to_dict()),
            "batch_size": bs, "best_epoch": best_epoch, "hours": round(hours, 2)}
-    out = Path(f"results/{cfg.task}/mixres{smoke}.csv")
+    out = Path(f"results/{cfg.task}/mistr{smoke}.csv")
     _append(out, {**row, "test_crops_per_sample": round(test_crops, 1), **cost,
                   **({"test_threshold": thr} if thr else {}),
                   **{f"val_{k}": round(v, 5) for k, v in best_val.items()},
                   **{f"test_{k}": round(v, 5) for k, v in test.items()}})
-    if tc.eval_budgets:     # the same model at other budgets: thresholds refit on val each
+    if tc.eval_percentages:     # the same model at other budgets: thresholds refit on val each
         if not isinstance(selector, WindowSelector):
-            raise ValueError("train.eval_budgets: select.quadrant only")
+            raise ValueError("train.eval_percentages: MiSTR runs only")
         q0 = selector.cfg
-        for b in tc.eval_budgets.split(","):
+        for b in tc.eval_percentages.split(","):
             qs, tx = (float(v) for v in b.split(":"))
-            selector.cfg = replace(q0, q_s=qs, time_extra=tx)
+            selector.cfg = replace(q0, percentage=qs, extra_steps=tx)
             thr = "val" if val_threshold(model, selector, dl["val"], tc.limit_batches) else ""
             t, tcr = evaluate(model, selector, task, dl["test"], tc.limit_batches)
             c = measure_compute(model, selector, dl[tc.compute_split], tc.compute_batches)
-            print(f"TEST {name} @ q_s {qs} time_extra {tx}: {_brief(t)} | {tcr:.0f} "
+            print(f"TEST {name} @ percentage {qs} extra_steps {tx}: {_brief(t)} | {tcr:.0f} "
                   f"crops/sample | {c['gmacs']:.2f} GMACs/sample", flush=True)
-            _append(out, {**row, "select.quadrant.q_s": qs, "select.quadrant.time_extra": tx,
-                          "eval_budget": b, "test_crops_per_sample": round(tcr, 1), **c,
+            _append(out, {**row, "select.percentage": qs, "select.extra_steps": tx,
+                          "eval_percentage": b, "test_crops_per_sample": round(tcr, 1), **c,
                           **({"test_threshold": thr} if thr else {}),
                           **{f"test_{k}": round(v, 5) for k, v in t.items()}})
         selector.cfg = q0
@@ -360,10 +353,7 @@ def main(argv=None):
     ap.add_argument("--config", default="", help="a RunConfig JSON (as saved in a checkpoint)")
     ap.add_argument("overrides", nargs="*", help="dotted key=value, e.g. select.n=16")
     a = ap.parse_args(argv)
-    cfg = RunConfig()
-    if a.config:
-        with open(a.config) as f:
-            cfg = from_dict(RunConfig, json.load(f))
+    cfg = load(a.config) if a.config else RunConfig()
     return run(apply_overrides(cfg, a.overrides))
 
 

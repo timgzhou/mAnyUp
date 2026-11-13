@@ -110,31 +110,33 @@ def check_models(task, patch, ep):
     dl = loader(task, "val", 4, 2, False)
     batch = next(iter(dl))
     ref = fixed_logits(task, patch, mon, batch)
-    com = [f"model.lr_patch={patch}", "train.freeze_model=1", "train.epochs=0"]
+    com = [f"model.coarse_patch={patch}", "train.freeze_model=1", "train.epochs=0",
+           "model.coarse_head=0", "model.months_prior=1", "model.type_embedding=1",
+           "model.attention=joint"]
 
     def run(over):
         cfg, m = model_of(task, com + over)
-        load_legacy(m, cfg.train.init_ckpt)
+        load_legacy(m, cfg.train.init_from)
         sel = build_selector_for(task, cfg, m, None)
         return m, sel, step(m, sel, batch)[0]
 
-    m, sel, out = run([f"train.init_ckpt={mon}", "baseline.method=tldr", "baseline.tokens=months",
+    m, sel, out = run([f"train.init_from={mon}", "baseline.method=tldr", "baseline.tokens=months",
                        "baseline.r=0"])
     d = (out - ref).abs().max().item()
     ok("vid-TLDR r=0 = fixed monthly", d < 5e-2 * max(ref.abs().max().item(), 1),
        f"max |diff| {d:.4f} of {ref.abs().max():.2f}")
-    m, sel, out = run([f"train.init_ckpt={mon}", "baseline.method=tldr", "baseline.tokens=months"])
+    m, sel, out = run([f"train.init_from={mon}", "baseline.method=tldr", "baseline.tokens=months"])
     print("  vid-TLDR default r:", out.shape, f"{measure_compute(m, sel, [batch], 1)}", flush=True)
-    m, sel, out = run([f"train.init_ckpt={mon}", "baseline.method=apt", "baseline.tokens=months",
-                       "baseline.keep=1", f"select.crop_px={patch // 2}"])
+    m, sel, out = run([f"train.init_from={mon}", "baseline.method=apt", "baseline.tokens=months",
+                       "baseline.keep=1", f"model.window_px={patch // 2}"])
     d = (out - ref).abs().max().item()
     ok("APT all coarse = fixed monthly", d < 5e-2 * max(ref.abs().max().item(), 1),
        f"max |diff| {d:.4f} of {ref.abs().max():.2f}")
-    m, sel, out = run([f"train.init_ckpt={mon}", "baseline.method=apt", "baseline.tokens=months",
-                       "baseline.keep=0.5", f"select.crop_px={patch // 2}"])
+    m, sel, out = run([f"train.init_from={mon}", "baseline.method=apt", "baseline.tokens=months",
+                       "baseline.keep=0.5", f"model.window_px={patch // 2}"])
     print("  APT keep .5:", out.shape, f"{measure_compute(m, sel, [batch], 1)}", flush=True)
     for up in ("bilinear", "anyup", "upa"):
-        m, sel, out = run([f"train.init_ckpt={sea}", "baseline.method=upsample",
+        m, sel, out = run([f"train.init_from={sea}", "baseline.method=upsample",
                            f"baseline.upsampler={up}"])
         print(f"  {up}:", out.shape, f"finite {bool(out.isfinite().all())}",
               f"{measure_compute(m, sel, [batch], 1)}", flush=True)

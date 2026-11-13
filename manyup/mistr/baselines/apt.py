@@ -64,7 +64,7 @@ class AptSelector:
 
     def __init__(self, task, cfg, model):
         c = calibration(task.name)
-        self.task, self.patch, self.fine = task, cfg.model.lr_patch, cfg.select.crop_px
+        self.task, self.patch, self.fine = task, cfg.model.coarse_patch, cfg.model.window_px
         self.months = cfg.baseline.tokens == "months"
         self.lo, self.hi = torch.tensor(c["lo"]), torch.tensor(c["hi"])
         key = f"{'months' if self.months else 'seasons'}_ps{self.patch}"
@@ -130,7 +130,7 @@ class AptModel(BaselineModel):
     def tokenize(self, src, p: Windows) -> Packed:
         tok = self.mix.embed(self._crops(src, p), p.patch, slot=p.t, py=p.py + self.lo,
                              px=p.px + self.lo)
-        if p.patch == self.cfg.lr_patch:
+        if p.patch == self.cfg.coarse_patch:
             tok.x = tok.x + self._sub_embeddings(src, p).to(tok.x.dtype)[tok.keep]
         return tok
 
@@ -138,7 +138,7 @@ class AptModel(BaselineModel):
                 lr_enc=None) -> MixedPassOutput:
         ms, ss, season, present = self._inputs(ms, ss, season, present)
         plans = [p for p in plan if len(p)]
-        side = frame_side(ss, self.cfg.lr_patch)
+        side = frame_side(ss, self.cfg.coarse_patch)
         src = _pad_space(ss, side) if side != _spatial_size(ss) else ss
         B = season.shape[0]
         with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -154,7 +154,7 @@ class AptModel(BaselineModel):
             out = self.mix.encoder.norm(out)
             parts = torch.split(out, [len(t.x) for t in sets])
             hr_F = torch.cat([t.pooled(o).float()[:, 0, 0, 0] for t, o in zip(sets, parts)])
-        g = side // self.cfg.lr_patch
+        g = side // self.cfg.coarse_patch
         lr_F = hr_F.new_zeros(B, 1, g, g, hr_F.shape[-1])       # no season tokens (no_base)
         z = torch.zeros_like(season)
         return MixedPassOutput(self._decode(lr_F, hr_F, plans, z, present), lr_F, hr_F)

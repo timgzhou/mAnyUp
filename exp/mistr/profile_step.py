@@ -15,9 +15,9 @@ from pathlib import Path
 import torch
 
 from exp.common.tasks import TASKS
-from exp.mistr.train import evaluate, oracle_selector, set_attn, step
+from exp.mistr.train import evaluate, set_attn, step, warmup_selector
 from manyup.mistr.baselines import build_model, build_selector_for
-from manyup.mistr.config import RunConfig, apply_overrides, from_dict
+from manyup.mistr.config import apply_overrides, load
 from manyup.mistr.data_cpu import Batch, loader
 from manyup.mistr.selection import CoarsePass
 
@@ -98,7 +98,7 @@ def main():
     ap.add_argument("--gpu_data", action="store_true", help="manyup.mistr.data loaders")
     ap.add_argument("overrides", nargs="*")
     a = ap.parse_args()
-    cfg = apply_overrides(from_dict(RunConfig, json.loads(Path(a.config).read_text())),
+    cfg = apply_overrides(load(a.config),
                           a.overrides)
     task = TASKS[cfg.task]
     torch.manual_seed(0)
@@ -132,14 +132,14 @@ def main():
 
     example = (gb[0].ms, gb[0].ss)
     selector = build_selector_for(task, cfg, model, example)
-    oracle = oracle_selector(cfg, model, example) if cfg.train.stage1_epochs else None
+    oracle = warmup_selector(cfg) if cfg.train.warmup != "none" else None
     loss_fn = task.loss().cuda()
     opt = torch.optim.AdamW(model.parameters(), lr=1e-4)
     res = {}
     if oracle is not None and not a.skip_stage1:
-        set_attn(model, cfg.train.stage1_attn)
+        set_attn(model, cfg.train.warmup_attention)
         res["stage1"] = time_train(model, oracle, gb, loss_fn, opt)
-    set_attn(model, cfg.model.attn)
+    set_attn(model, cfg.model.attention)
     if a.init and "selector" in ck:
         selector_sd = ck["selector"]
         torch.nn.ModuleList(selector.modules()).load_state_dict(selector_sd)
@@ -153,7 +153,7 @@ def main():
             st.seen.fill_(1)
     res["stage2"] = time_train(model, selector, gb, loss_fn, opt)
     t_ev = time_eval(model, selector, gb)
-    S1, E = cfg.train.stage1_epochs, cfg.train.epochs
+    S1, E = cfg.train.warmup_epochs, cfg.train.epochs
     for k, (t, c) in res.items():
         print(f"  GPU {k} train step: {t * 1e3:.0f} ms/batch, {c:.0f} crops/sample "
               f"-> {t * n_train / 60:.2f} min/epoch if never data-bound")

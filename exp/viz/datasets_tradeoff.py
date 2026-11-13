@@ -31,7 +31,7 @@ import pandas as pd  # noqa: E402
 
 from exp.viz import res_pairs_tradeoff as rp  # noqa: E402
 from exp.viz.spacetime_tradeoff import BASE_COL, PAIR, QUAD_COL, XHR, pair_name  # noqa: E402
-from manyup.mistr.config import RunConfig, apply_overrides  # noqa: E402
+from manyup.mistr.legacy_config import RunConfig, apply_overrides  # noqa: E402  (old run names)
 
 SEG = [   # task, title, y label, lower is better
     ("pastis", "PASTIS (crop types)", "test mIoU", False),

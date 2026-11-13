@@ -1,4 +1,4 @@
-"""The window selector's alternative signals (select.quadrant where / when, the appendix's
+"""The window selector's alternative signals (select.where / when, the appendix's
 selection comparisons) do what they say, on the reference models and batches of
 exp.mistr.record_reference (MiSTR S16+S8 / S8+S4, seeded weights):
 
@@ -7,7 +7,7 @@ exp.mistr.record_reference (MiSTR S16+S8 / S8+S4, seeded weights):
     when attention / entropy /     each picked window gets the months of ONE used coarse step;
          oracle / random           entropy / oracle: the step of lowest window entropy / loss
     when all                       each picked window gets every present month
-    time_extra 0.2                 ~1.2 steps per picked window (within 0.1)
+    extra_steps 0.2                ~1.2 steps per picked window (within 0.1)
 
     python -m exp.mistr.check_selection [--tasks pastis biomassters]
 
@@ -26,7 +26,7 @@ from exp.mistr.check_reference import load_old, translate
 from exp.mistr.record_reference import OUT, to
 from exp.mistr.train import val_threshold
 from manyup.mistr.baselines import build_model
-from manyup.mistr.config import RunConfig, from_dict
+from manyup.mistr.config import load
 from manyup.mistr.selection import (CoarsePass, WindowSelector, pixel_entropy, pixel_label_loss,
                                      season_maps)
 
@@ -42,7 +42,7 @@ def windows(plan):
 @torch.no_grad()
 def check(task_name, arm, problems):
     ref = translate(load_old(OUT / f"{task_name}_{arm}.pt"))
-    base = from_dict(RunConfig, ref["config"])
+    base = load(ref["config"])
     task = TASKS[task_name]
     model = build_model(task, base).cuda()
     model.load_state_dict(ref["model"])
@@ -51,12 +51,12 @@ def check(task_name, arm, problems):
     ctx = CoarsePass.from_batch(model, b)
     season = ctx.season
     valid = ctx.valid
-    cp = base.select.crop_px
-    q0 = base.select.quadrant
+    cp = base.model.window_px
+    q0 = base.select
     G = -(-64 // cp)
 
     def run(**kw):
-        sel = WindowSelector(cp, replace(q0, **kw), base.model.lr_patch, model.device)
+        sel = WindowSelector(cp, replace(q0, **kw), base.model.coarse_patch, model.device)
         if sel.cfg.where == "uncertainty":
             sel.state.load_state_dict(ref["selector"][0], strict=False)
             if sel.extra:
@@ -69,11 +69,11 @@ def check(task_name, arm, problems):
         per = torch.zeros(ctx.B, dtype=torch.long)
         for (bb, _, _) in w:
             per[bb] += 1
-        k = max(1, round(q0.q_s * G * G))
+        k = max(1, round(q0.percentage * G * G))
         if not bool((per == k).all()):
             problems.append(f"{task_name} {arm} where {where}: {per.tolist()[:6]}... windows, want {k}")
     # oracle: picked windows' loss >= every unpicked one (per sample)
-    sel = WindowSelector(cp, replace(q0, where="oracle"), base.model.lr_patch, model.device)
+    sel = WindowSelector(cp, replace(q0, where="oracle"), base.model.coarse_patch, model.device)
     loss = sel.pool(pixel_label_loss(ctx.out0.prediction.float(), ctx.target), cp)
     w = run(where="oracle")
     lo = sel.frame_lo(cp)
@@ -120,11 +120,11 @@ def check(task_name, arm, problems):
                                     f"(window {bb},{i},{j}: picked {st} {float(sc[st]):.5f}, "
                                     f"lowest {best} {float(sc[best]):.5f}, used {used.tolist()})")
                     break
-    w = run(time_extra=0.2)
+    w = run(extra_steps=0.2)
     steps = sum(len(seasons_of(bb, mo)) for (bb, _, _), mo in w.items()) / max(len(w), 1)
     if abs(steps - 1.2) > 0.1:
-        problems.append(f"{task_name} {arm} time_extra 0.2: {steps:.2f} steps per window")
-    print(f"  {task_name:13s} {arm:12s} checked (time_extra 0.2: {steps:.2f} steps/window)",
+        problems.append(f"{task_name} {arm} extra_steps 0.2: {steps:.2f} steps per window")
+    print(f"  {task_name:13s} {arm:12s} checked (extra_steps 0.2: {steps:.2f} steps/window)",
           flush=True)
 
 

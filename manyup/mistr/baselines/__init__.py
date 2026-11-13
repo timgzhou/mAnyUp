@@ -31,4 +31,4 @@ def build_selector_for(task, cfg, model, example):
         return AptSelector(task, cfg, model) if cfg.baseline.method == "apt" else NoCrops()
     if task.per_step:
         raise ValueError("per-step tasks: archived with EuroMineNet (archive/euromine)")
-    return build_selector(cfg.select, model, example)
+    return build_selector(cfg.select, cfg.model.window_px, model)

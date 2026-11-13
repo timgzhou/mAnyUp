@@ -25,9 +25,9 @@ from pathlib import Path
 import torch
 
 from exp.common.tasks import TASKS
-from exp.mistr.train import measure_compute, oracle_selector, set_attn, step, val_threshold
+from exp.mistr.train import measure_compute, set_attn, step, val_threshold, warmup_selector
 from manyup.mistr.baselines import build_model, build_selector_for
-from manyup.mistr.config import RunConfig, from_dict
+from manyup.mistr.config import load
 from manyup.mistr.data_cpu import Batch
 from manyup.mistr.data import gpu_loader
 from manyup.mistr.selection import CoarsePass
@@ -59,14 +59,17 @@ def plan_tensors(plan):
 
 
 def arms(task):
-    """{arm: RunConfig}: the final configs (nht + npr + coarse head + gpu_data)."""
+    """{arm: RunConfig}: the final configs in checkpoints/configs/final (either name format)."""
+    pats = {"fixed_sea16": (f"fixed_{task}_S16Tsea_*_seed0_*.json", f"fixed_{task}_sea_ps16-ch*_seed0_*.json"),
+            "fixed_mon8": (f"fixed_{task}_S8Tmon_*_seed0_*.json", f"fixed_{task}_mon_ps8-ch*_seed0_*.json"),
+            "mistr_s16c8": (f"mistr_{task}_S16Tsea+S8Tmon_q25_woracle*_seed0_*.json",
+                            f"mixres_{task}_ps16_quadg-skip-qs0.25-*-s1o*_n0_c8_seed0_*.json"),
+            "mistr_s8c4": (f"mistr_{task}_S8Tsea+S4Tmon_q25_woracle*_seed0_*.json",
+                           f"mixres_{task}_ps8_quadg-skip-qs0.25-*-s1o*_n0_c4_seed0_*.json")}
     out = {}
-    for name, fam, ps in (("fixed_sea16", False, 16), ("fixed_mon8", True, 8)):
-        f = next(FINAL.glob(f"fixed_{task}_{'mon' if fam else 'sea'}_ps{ps}-ch*_seed0_*.json"))
-        out[name] = from_dict(RunConfig, json.loads(f.read_text()))
-    for name, ps, geo in (("mistr_s16c8", 16, "c8"), ("mistr_s8c4", 8, "c4")):
-        f = next(FINAL.glob(f"mixres_{task}_ps{ps}_quadg-skip-qs0.25-*-s1o*_n0_{geo}_seed0_*.json"))
-        out[name] = from_dict(RunConfig, json.loads(f.read_text()))
+    for arm, globs in pats.items():
+        f = next(p for g in globs for p in sorted(FINAL.glob(g)))
+        out[arm] = load(f)
     return out
 
 
@@ -78,7 +81,7 @@ def record(task_name, arm, cfg, batches):
     gb = [to(b, "cuda") for b in batches]
     sel = build_selector_for(task, cfg, model, (gb[0].ms, gb[0].ss))
     val_threshold(model, sel, gb)                       # the threshold from these val batches
-    set_attn(model, cfg.model.attn)
+    set_attn(model, cfg.model.attention)
     model.eval()
     for m in sel.modules():
         m.eval()
@@ -94,14 +97,13 @@ def record(task_name, arm, cfg, batches):
                                "coarse_prediction": ctx.out0.prediction.float().cpu(),
                                "windows": plan_tensors(s.plan), "crops": nc})
     res["compute"] = measure_compute(model, sel, gb, len(gb))
-    if cfg.train.stage1_epochs:                          # stage 1 picks: oracle and random
-        set_attn(model, cfg.train.stage1_attn)
-        for sc in ("label", "random"):
+    if cfg.train.warmup != "none":                       # the warm-up's picks: oracle, random
+        set_attn(model, cfg.train.warmup_attention)
+        for kind, key in (("oracle", "stage1_label"), ("random", "stage1_random")):
             torch.manual_seed(0)
-            o = oracle_selector(replace(cfg, train=replace(cfg.train, stage1_scorer=sc)), model,
-                                (gb[0].ms, gb[0].ss))
-            res[f"stage1_{sc}"] = plan_tensors(o(CoarsePass.from_batch(model, gb[0])).plan)
-        set_attn(model, cfg.model.attn)
+            o = warmup_selector(replace(cfg, train=replace(cfg.train, warmup=kind)))
+            res[key] = plan_tensors(o(CoarsePass.from_batch(model, gb[0])).plan)
+        set_attn(model, cfg.model.attention)
     # one training-mode forward (loss only: backward is not deterministic in bf16)
     model.train()
     torch.manual_seed(0)

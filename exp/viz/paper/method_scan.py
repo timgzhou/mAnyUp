@@ -24,7 +24,7 @@ from torch import nn  # noqa: E402
 
 from exp.common.tasks import TASKS  # noqa: E402
 from manyup.mistr import MiSTR  # noqa: E402
-from manyup.mistr.config import RunConfig, from_dict  # noqa: E402
+from manyup.mistr.config import load  # noqa: E402
 from manyup.mistr.data_cpu import loader  # noqa: E402
 from manyup.mistr.selection import CoarsePass, build_selector, spatial_uncertainty  # noqa: E402
 
@@ -46,7 +46,7 @@ def clean(ds, tid) -> bool:
 def build(run: str, example):
     """A finished mixres run: model + selector with their best weights (val threshold table)."""
     ck = torch.load(f"checkpoints/{run}.pt", map_location="cpu", weights_only=False)
-    cfg = from_dict(RunConfig, ck["config"])
+    cfg = load(ck["config"])
     model = MiSTR(TASKS[cfg.task], cfg.model, pretrained=False).cuda()
     model.load_state_dict(ck["model"])
     model.eval()

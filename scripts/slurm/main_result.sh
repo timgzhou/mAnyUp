@@ -1,17 +1,15 @@
 #!/bin/bash
-# The final MiSTR round (2026-11-12): every plotted dedicated configuration (paper pairs x q_s
-# 1/8, 1/4, 1/2, 4 datasets) from scratch with the method as the paper describes it: nht + npr +
-# coarse head (-ch), oracle stage 1 then stage 2, train.gpu_data (GPU compositing). Configs from
-# exp.mistr.simpw_configs --scratch; chains sized from the base runs' hours x HOURS_SCALE.
-# Throttled: SLOTS chains run at a time (chain k's first link waits for chain k - SLOTS's last
-# link), so the queue never holds more than SLOTS eligible runs. <= 3 h links (max_hours 2.5,
-# afterany; a finished run's spare links exit at once). Mail off. Done runs are skipped.
-# KIND=fixed: the fixed-resolution baselines instead (exp.mistr.fixed_configs: every fixed point
-# the paper figure draws; [FAMS="sea mon"] [PATCHES="16"]), same throttle and resources.
-# OVERRIDE="train.stage1_epochs=0": dotted overrides on every MiSTR config (ablation arms).
-#   [KIND=fixed] [TASKS=...] [SEEDS="0"] [SLOTS=12] [PAIRS="16c8 8c4"] [QS="0.25"] [TASK_MAP="pastis=pastis_clean"]
-#   [PREFIX=mxfin] [HOURS_SCALE="pastis=0.6 planteur=0.4 biomassters=0.8 yieldsat_raw=0.4"] [DRY=1]
-#   bash scripts/slurm/mixres_final.sh
+# The paper's main result (fig 03), final round: every plotted MiSTR point (resolution pairs x
+# q 1/8, 1/4, 1/2, 4 datasets; exp.mistr.mistr_configs) trained from scratch with the method as
+# the paper describes it, or (KIND=fixed) every fixed-resolution point it is compared with
+# (exp.mistr.fixed_configs: S16-4 Tsea, S16-6 Tmon). Throttled: SLOTS chains at a time (chain k's
+# first link waits for chain k - SLOTS's last link). <= 3 h links (max_hours 2.5, afterany; a
+# finished run's spare links exit at once). Done runs are skipped. PLANTEUR gets 128 GB so the
+# page cache holds its 83 GB train split.
+#   [KIND=fixed] [TASKS=...] [SEEDS="0"] [SLOTS=12] [PAIRS="16c8 8c4"] [QS="0.25"] [FAMS="sea mon"]
+#   [PATCHES="16"] [TASK_MAP="pastis=pastis_clean"] [PREFIX=mxfin] [OVERRIDE="train.warmup=random"]
+#   [HOURS_SCALE="pastis=0.8 planteur=0.3 biomassters=0.85 yieldsat_raw=0.35"] [DRY=1]
+#   bash scripts/slurm/main_result.sh
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source env_setup/env_olmo.sh >/dev/null 2>&1
@@ -34,10 +32,10 @@ while read -r JOB L CFG NAME DONE; do
   dep=""
   [ ${#lasts[@]} -ge "$SLOTS" ] && dep="afterany:${lasts[$(( ${#lasts[@]} - SLOTS ))]}"
   prev=""; mem=""
-  [[ "$CFG" == *_planteur_* ]] && mem=128G
+  [[ "$NAME" == *_planteur_* ]] && mem=128G
   for i in $(seq 1 "$L"); do
     d=${prev:+afterany:$prev}   # link i > 1 waits on link i - 1; link 1 on the throttle dep
-    prev=$(sub "${JOB}_$i" "${d:-$dep}" "$mem" --config "$CFG" \
+    prev=$(sub "${NAME}_$i" "${d:-$dep}" "$mem" --config "$CFG" \
            train.max_hours=2.5); j=$((j + 1))
   done
   lasts+=("$prev"); n=$((n + 1))
@@ -45,10 +43,10 @@ done < <(if [ "${KIND:-mistr}" = fixed ]; then
            python -W ignore -m exp.mistr.fixed_configs --prefix "${PREFIX:-fxfin}" \
              --tasks ${TASKS:-pastis planteur biomassters yieldsat_raw} --seeds ${SEEDS:-0} \
              ${FAMS:+--fams $FAMS} ${PATCHES:+--patches $PATCHES} \
-             ${HOURS_SCALE:+--hours_scale $HOURS_SCALE} 2>/dev/null | grep -E "^${PREFIX:-fxfin}_"
+             ${HOURS_SCALE:+--hours_scale $HOURS_SCALE} ${OVERRIDE:+--override $OVERRIDE} \
+             2>/dev/null | grep -E "^${PREFIX:-fxfin}_"
          else
-           python -W ignore -m exp.mistr.simpw_configs --scratch --coarse_head --gpu_data \
-             --prefix "${PREFIX:-mxfin}" --out checkpoints/configs/final \
+           python -W ignore -m exp.mistr.mistr_configs --prefix "${PREFIX:-mxfin}" \
              --tasks ${TASKS:-pastis planteur biomassters yieldsat_raw} --seeds ${SEEDS:-0} \
              ${PAIRS:+--pairs $PAIRS} ${QS:+--qs $QS} ${TASK_MAP:+--task_map $TASK_MAP} \
              ${HOURS_SCALE:+--hours_scale $HOURS_SCALE} ${OVERRIDE:+--override $OVERRIDE} \

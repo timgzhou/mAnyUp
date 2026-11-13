@@ -3,7 +3,7 @@ the paper figure draws (exp.viz.datasets_tradeoff: seasonal ps16-4, monthly ps16
 without seasonal ps4), trained by exp.mistr.train (RunConfig.fixed) with the final MiSTR's
 model and schedule minus the crops: coarse head, no months prior, train.gpu_data, MiSTR's
 epochs (100; BioMassters 20). Writes one JSON per run and prints
-"<job name> <links> <config path> <run name> <done 0/1>" lines for scripts/slurm/mixres_final.sh
+"<job name> <links> <config path> <run name> <done 0/1>" lines for scripts/slurm/main_result.sh
 (KIND=fixed).
 
 Chains are sized from the legacy run's hours (results/<task>/inject_fft.csv, its epochs) x the
@@ -18,9 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from manyup.mistr.config import RunConfig
-from manyup.mistr.model import ModelConfig
-from manyup.mistr.config import TrainConfig
+from manyup.mistr.config import ModelConfig, RunConfig, TrainConfig, apply_overrides
 
 SEASONAL = (16, 14, 12, 10, 8, 6, 4)
 MONTHLY = (16, 14, 12, 10, 8, 6)
@@ -49,6 +47,7 @@ def main():
     ap.add_argument("--hours_scale", nargs="*", default=[], help="task=factor")
     ap.add_argument("--prefix", default="fxfin")
     ap.add_argument("--out", default="checkpoints/configs/final")
+    ap.add_argument("--override", nargs="*", default=[], help="dotted key=value, applied last")
     a = ap.parse_args()
     scale = {k: float(v) for k, v in (x.split("=") for x in a.hours_scale)}
     out = Path(a.out)
@@ -65,11 +64,10 @@ def main():
                 links = max(2, math.ceil(1.5 * hours / 2.4))
                 for sd in a.seeds:
                     cfg = RunConfig(task=t, fixed=True,
-                                    model=ModelConfig(lr_patch=ps, month_tokens=mon,
-                                                      coarse_head=True, months_prior=False,
-                                                      hr_type=False),
-                                    train=TrainConfig(epochs=ep, stage1_epochs=0, seed=sd,
-                                                      gpu_data=True))
+                                    model=ModelConfig(coarse_patch=ps,
+                                                      coarse_time="month" if mon else "season"),
+                                    train=TrainConfig(epochs=ep, seed=sd))
+                    cfg = apply_overrides(cfg, a.override) if a.override else cfg
                     cfg.check("")
                     name = cfg.name()
                     f = out / f"{name}.json"

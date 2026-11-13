@@ -23,9 +23,9 @@ import torch
 
 from exp.common.tasks import TASKS
 from exp.mistr.record_reference import OUT, plan_tensors, to
-from exp.mistr.train import measure_compute, oracle_selector, set_attn, step
+from exp.mistr.train import measure_compute, set_attn, step, warmup_selector
 from manyup.mistr.baselines import build_model, build_selector_for
-from manyup.mistr.config import RunConfig, from_dict
+from manyup.mistr.config import load
 from manyup.mistr.selection import CoarsePass
 
 
@@ -69,10 +69,10 @@ def same_windows(a, b) -> bool:
 @torch.no_grad()
 def check(path: Path, batches, atol: float, loss_tol: float) -> list[str]:
     ref = translate(load_old(path))
-    cfg = from_dict(RunConfig, ref["config"])
+    cfg = load(ref["config"])           # (a pre-rename config is converted)
     task = TASKS[cfg.task]
     bad = []
-    if cfg.name() != ref["name"]:
+    if "lr_patch" not in ref["config"]["model"] and cfg.name() != ref["name"]:
         bad.append(f"run name {cfg.name()} != {ref['name']}")
     model = build_model(task, cfg).cuda()
     model.load_state_dict(ref["model"])
@@ -80,7 +80,7 @@ def check(path: Path, batches, atol: float, loss_tol: float) -> list[str]:
     sel = build_selector_for(task, cfg, model, (gb[0].ms, gb[0].ss))
     for m, sd in zip(sel.modules(), ref["selector"]):
         m.load_state_dict(sd)
-    set_attn(model, cfg.model.attn)
+    set_attn(model, cfg.model.attention)
     model.eval()
     for m in sel.modules():
         m.eval()
@@ -100,16 +100,15 @@ def check(path: Path, batches, atol: float, loss_tol: float) -> list[str]:
     g, g0 = c["gmacs"], ref["compute"]["gmacs"]
     if not (g0 * 0.995 <= g <= g0):
         bad.append(f"gmacs {g} vs {g0}")
-    if cfg.train.stage1_epochs:
-        set_attn(model, cfg.train.stage1_attn)
-        for sc in ("label", "random"):
+    if cfg.train.warmup != "none":       # the warm-up's picks (recorded as stage1_label / _random)
+        set_attn(model, cfg.train.warmup_attention)
+        for kind, key in (("oracle", "stage1_label"), ("random", "stage1_random")):
             torch.manual_seed(0)
-            o = oracle_selector(replace(cfg, train=replace(cfg.train, stage1_scorer=sc)), model,
-                                (gb[0].ms, gb[0].ss))
+            o = warmup_selector(replace(cfg, train=replace(cfg.train, warmup=kind)))
             if not same_windows(plan_tensors(o(CoarsePass.from_batch(model, gb[0])).plan),
-                                ref[f"stage1_{sc}"]):
-                bad.append(f"stage 1 {sc} picks differ")
-        set_attn(model, cfg.model.attn)
+                                ref[key]):
+                bad.append(f"warm-up {kind} picks differ")
+        set_attn(model, cfg.model.attention)
     model.train()
     torch.manual_seed(0)
     with torch.enable_grad():

@@ -23,7 +23,7 @@ from exp.common.tasks import TASKS  # noqa: E402
 from exp.mistr.train import _append, flat, measure_compute, step  # noqa: E402
 from manyup.mistr import load_legacy  # noqa: E402
 from manyup.mistr.baselines import build_model, build_selector_for  # noqa: E402
-from manyup.mistr.config import RunConfig, from_dict  # noqa: E402
+from manyup.mistr.config import load  # noqa: E402
 from manyup.mistr.data_cpu import loader  # noqa: E402
 
 
@@ -55,11 +55,11 @@ def main():
     task = TASKS[a.task]
     head_run = best_bilinear(task, a.patch, a.tokens, a.seed)
     ck = torch.load(f"checkpoints/{head_run}.pt", map_location="cpu", weights_only=False)
-    cfg = from_dict(RunConfig, ck["config"])
+    cfg = load(ck["config"])
     cfg.baseline.upsampler = "upa"
     cfg.baseline.space = a.space
     cfg.train.head_only, cfg.train.epochs, cfg.train.freeze_model = False, 0, True
-    cfg.train.init_ckpt = head_run
+    cfg.train.init_from = head_run
     name = cfg.name()
     part = lambda i, n: Path(f"checkpoints/{name}_shard{i}of{n}.pt")             # noqa: E731
     model = build_model(task, cfg).cuda().eval()
