@@ -67,6 +67,9 @@ class ModelConfig:
     # finer tokens area-pool it) instead of 16 x 16 (False; uneven adaptive pooling for season
     # patches that do not divide 16: 14, 12, 10, 6)
     coarse_head: bool = False
+    # every month its own token, the monthly images in the season sample's place (the fixed
+    # monthly models; legacy finetune_inject --lr_steps all). Only with RunConfig.fixed
+    month_tokens: bool = False
     # the crop tokens' own copy of the blocks and final norm, for attn cross / cross_hr, starting
     # from the encoder's weights at stage 2: twice the parameters, the same compute
     second_pass: bool = False
@@ -300,8 +303,11 @@ class MixedResModel(nn.Module):
     # -- passes -----------------------------------------------------------------------------
     def _inputs(self, ms, ss, season, present):
         dev = self.device
-        return (_to_device(ms, dev, torch.bfloat16), _to_device(ss, dev, torch.bfloat16),
-                season.to(dev), present.to(dev))
+        ms, season, present = _to_device(ms, dev, torch.bfloat16), season.to(dev), present.to(dev)
+        if self.cfg.month_tokens:       # every month its own slot, the monthly images as tokens
+            B, T = present.shape
+            return ms, ms, torch.arange(T, device=dev).expand(B, T).contiguous(), present
+        return ms, _to_device(ss, dev, torch.bfloat16), season, present
 
     def uniform(self, ms, ss, season, present) -> Out:
         """The season tokens alone (the plan with no crops): what a selector reads. Eval mode and

@@ -26,6 +26,8 @@ def build_model(task, cfg, pretrained: bool = True) -> MixedResModel:
 
 
 def build_selector_for(task, cfg, model, example):
+    if cfg.fixed:
+        return NoCrops()
     if cfg.baseline is not None:
         return AptSelector(task, cfg, model) if cfg.baseline.method == "apt" else NoCrops()
     return (build_step_selector if task.per_step else build_selector)(cfg.select, model, example)

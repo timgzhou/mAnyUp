@@ -203,6 +203,9 @@ class RunConfig:
     select: SelectConfig = field(default_factory=SelectConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
     baseline: BaselineConfig | None = None
+    # a fixed-resolution model: the season (or, model.month_tokens, month) tokens alone, no
+    # selector and no crops (legacy finetune_inject --selector none --readout native_set)
+    fixed: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -215,6 +218,12 @@ class RunConfig:
         d = _hashable(self.to_dict(), _defaults())
         h = hashlib.sha1(json.dumps(d, sort_keys=True).encode()).hexdigest()[:8]
         s = self.select
+        if self.fixed:
+            m = self.model
+            return (f"fixed_{self.task}_{'mon' if m.month_tokens else 'sea'}_ps{m.lr_patch}"
+                    + ("-ch" if m.coarse_head else "")
+                    + ("-npr" if not (m.months_prior or m.month_tokens) else "")
+                    + f"_ep{self.train.epochs}_seed{self.train.seed}_{h}")
         if self.baseline is not None:
             b = self.baseline
             tag = (f"{b.method}-{b.tokens}" + {"upsample": f"-{b.upsampler}" + ("-pred" if b.space == "predictions" else "")
@@ -297,6 +306,16 @@ class RunConfig:
     def check(self, task_kind: str):
         """Raise on a composition that cannot run."""
         s = self.select
+        if self.fixed:
+            t = self.train
+            if (self.baseline is not None or t.stage1_epochs or t.init_selector or t.freeze_model
+                    or t.lr_loss or t.head_lr or t.season_loss or self.model.inject_layer
+                    or self.model.exit_layer or self.model.season_heads or self.model.second_pass):
+                raise ValueError("fixed: no baseline, stage 1, selector or crop-pass options")
+            return
+        if self.model.month_tokens:
+            raise ValueError("model.month_tokens: only with fixed (the monthly baselines: "
+                             "baseline.tokens=months)")
         if self.model.coarse_head and (s.level2 or s.residual or self.baseline is not None):
             raise ValueError("model.coarse_head: not with select.level2 / residual / baseline "
                              "(they assume the 16 px head)")
