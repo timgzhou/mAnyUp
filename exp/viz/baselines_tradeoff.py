@@ -1,5 +1,5 @@
 """Accuracy vs compute: MiSTR against the published baselines (docs/baselines.md), PASTIS and
-BioMassters -> figures/baselines_tradeoff.{png,pdf}. Per configuration the learning rate with the
+BioMassters -> figures/baselines_tradeoff.png. Per configuration the learning rate with the
 best val metric, then the mean over seeds. RMSE axes inverted, so up is better.
 
     python -m exp.viz.baselines_tradeoff
@@ -74,8 +74,7 @@ def main():
             ax.invert_yaxis()
     axes[0].legend(fontsize=6, frameon=False)
     fig.tight_layout()
-    for ext in ("png", "pdf"):
-        fig.savefig(f"figures/baselines_tradeoff.{ext}", dpi=200)
+    fig.savefig("figures/baselines_tradeoff.png", dpi=200)
     print("wrote figures/baselines_tradeoff.png")
 
 

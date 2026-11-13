@@ -1,7 +1,7 @@
 """Spatial resolution only (no seasonal composites): the monthly on-grid model at one patch size
 against the same model plus same-size tokens on a shifted grid (--shift_stride, round 47).
 
-    python -m exp.viz.shift_grid_tradeoff  -> figures/spatial_resolution_ablation.pdf
+    python -m exp.viz.shift_grid_tradeoff  -> figures/paper/08_spatial_resolution_ablation.pdf
 """
 from pathlib import Path
 
@@ -150,7 +150,7 @@ def main():
     fig.legend(h, lab, loc="lower left", ncol=6, frameon=False, fontsize=10,
                columnspacing=1.6, handletextpad=0.5, bbox_to_anchor=(0.02, 0.0))
     fig.tight_layout(rect=(0, 0.075, 1, 1), w_pad=2.2)
-    out = Path("figures/spatial_resolution_ablation.pdf")           # vector, fonts embedded as TrueType
+    out = Path("figures/paper/08_spatial_resolution_ablation.pdf")           # vector, fonts embedded as TrueType
     fig.savefig(out, facecolor=SURFACE)
     print(out)
 

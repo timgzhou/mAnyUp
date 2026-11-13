@@ -12,7 +12,7 @@
 |  |  |  | **Sentinel-1 ascending** | VV, VH | 12 months | monthly composites, Sep–Aug | 4 seasons → 12 months |
 |  |  |  | Sentinel-1 descending | VV, VH | ≤ 12 months | monthly composites | — |
 |  |  |  | S2 cloud probability | 1 | as Sentinel-2 | monthly | — |
-| **GEOID-Flood** | flood / permanent water / background (mIoU of background + flood; flood IoU) | 211,725 / 32,259 / 46,048 chips of 64 px (≥ 50% mapped, with flood) | **Sentinel-1 RTC year series (ours, Planetary Computer)** | VV, VH | 20–124 (median 58) dates per year stored; 7–64 (median 29) in the 6-month window read | irregular, every pass of GEOID's orbits | calendar months → single dates (consecutive-date pairs) |
+| **GEOID-Flood** | flood tracking: dry / permanent water / flood (3-class mIoU and mean boundary IoU on the labelled date) | 5,073 / 480 / 1,381 quadrants of 512 px (dense series) | **Sentinel-1 RTC same-orbit series (ours, Planetary Computer)** | VV, VH | monthly (train): 9–13 (median 13) passes, every ~30 d; dense (test): 12–14 (median 14) passes, every ~6 d; windows of 8 | passes of the post scene's relative orbit | coarse S64 / S128 on every timestep → selected S32 / S64 crops |
 |  |  |  | Sentinel-1 GRD | VV, VH | 2 (pre, post) | event pair | — (earlier pre/post baseline only) |
 |  |  |  | Sentinel-1 RTC | VV, VH | 2 (pre, post) | event pair | — |
 |  |  |  | Sentinel-2 L2A | multispectral | 1 (pre-event) | composite | — |

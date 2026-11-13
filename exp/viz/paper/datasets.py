@@ -7,9 +7,7 @@ Writes to figures/paper/datasets/:
     dataset_stats.json            every number in the table, as counted here from the data
     dataset_table.md / .tex       one row per modality of each release; the modalities the
                                   models read are in bold
-    examples.{png,pdf}            the five examples in one figure
-    example_<dataset>.{png,pdf}   each example on its own
-    frames/<dataset>/             every panel as its own PNG (nearest-neighbour upscaled)
+    ../14_dataset-overview.pdf    the five examples in one figure (a full appendix page)
 
 Timestep counts are per sample: PASTIS and PLANTEUR from metadata.geojson (all 2,433 / 2,750
 patches), BioMassters
@@ -54,11 +52,12 @@ _spec = importlib.util.spec_from_file_location(
 poster = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(poster)
 
-plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 8})
+plt.rcParams.update({"font.family": ["Liberation Serif", "DejaVu Sans"], "mathtext.fontset": "stix",
+                     "pdf.fonttype": 42, "font.size": 7})
 INK, MUTED, RULE = "#111111", "#555555", "#bbbbbb"
-GEOID_COLORS = {0: (0.90, 0.90, 0.88), 1: (0.16, 0.47, 0.84), 2: (0.92, 0.41, 0.20),
-                255: (1.0, 1.0, 1.0)}
-GEOID_NAMES = {0: "background", 1: "permanent water", 2: "flood", 255: "unmapped (ignored)"}
+GEOID_COLORS = {0: (0.969, 0.969, 0.961), 1: (0.361, 0.784, 0.722), 2: (0.165, 0.471, 0.839),
+                255: (0.78, 0.78, 0.76)}     # as the flood-tracking figures (exp.viz.geoid_track_example)
+GEOID_NAMES = {0: "dry", 1: "permanent water", 2: "flood", 255: "unlabelled (ignored)"}
 # the release's own class colours (documentation/colormap.txt); void white
 PLANTEUR_COLORS = {**{int(r[0]): tuple(int(v) / 255 for v in r[1:]) for r in
                       (ln.split() for ln in open(PLANTEUR_ROOT / "documentation/colormap.txt"))
@@ -104,27 +103,21 @@ def stats(bio_every: int = 10) -> dict:
                           "chips_counted": len(counts["S1"]),
                           "tiles": {s: len(TASKS["biomassters"].dataset(s))
                                     for s in ("train", "val", "test")}}
-    # GEOID-Flood S1 series: acquisitions in the stored year and in the 6-month window
-    year, window, chips = [], [], {}
-    for split in ("train", "val", "test"):
-        ds = GeoidSeriesDataset(split, {"S1": All()})
-        chips[split] = len(ds)
-        if split == "train":                 # its window is redrawn at random every read
-            continue
-        seen = set()
-        for cid in ds._native_ids(split):
-            tile = cid.split("@")[0]
-            if tile in seen:
-                continue
-            seen.add(tile)
-            path = ds._tile_path(tile)
-            meta = _meta(str(path.with_name(path.stem + "_meta.npz")))
-            post = int(meta["post_day"])
-            start = ds.window_start(cid, post, ds._event_day.get(tile, post))
-            year.append(len(meta["day"]))
-            window.append(int(((meta["day"] >= start) & (meta["day"] < start + 183)).sum()))
-    out["geoid"] = {"chips": chips, "tiles_counted": len(year),
-                    "steps": {"S1_year": rng3(year), "S1_window": rng3(window)}}
+    # GEOID-Flood flood tracking (exp.geoidchange.tiletrack): 512 px quadrants with >= 8 passes;
+    # passes stored per quadrant and the revisit, for the monthly (train) and dense (test) series
+    from exp.geoidchange.tiletrack import MonthlyTrack, Track
+    out["geoid"] = {}
+    for name, mk in (("monthly", lambda sp: MonthlyTrack(sp, 8)),
+                     ("dense", lambda sp: Track(sp, 8, three=True))):
+        d = {}
+        for sp in ("train", "val", "test"):
+            ds = mk(sp)
+            d[sp] = len(ds.recs)
+            if sp == "test":
+                d["scenes_test"] = len({r["key"] for r in ds.recs})
+                d["passes"] = rng3([len(r["idx"]) for r in ds.recs])
+                d["gap_days"] = float(np.median(np.concatenate([np.diff(r["rday"]) for r in ds.recs])))
+        out["geoid"][name] = d
     # YieldSAT
     idx = load_index(str(PACKED))
     raw = [len(f["raw_days"]) for f in idx["fields"].values()]
@@ -180,15 +173,16 @@ def table_rows(st: dict) -> list[dict]:
              steps="≤ 12 months", cadence="monthly composites", ours="—"),
         dict(mod="S2 cloud probability", bands="1", used=False,
              steps="as Sentinel-2", cadence="monthly", ours="—"),
-        dict(ds="GEOID-Flood", task="flood / permanent water / background (mIoU of background + "
-             "flood; flood IoU)",
-             size=f"{tiles(g['chips'])} chips of 64 px (≥ 50% mapped, with flood)",
-             mod="Sentinel-1 RTC year series (ours, Planetary Computer)", bands="VV, VH",
+        dict(ds="GEOID-Flood", task="flood tracking: dry / permanent water / flood (3-class mIoU and "
+             "mean boundary IoU on the labelled date)",
+             size=f"{tiles(g['dense'])} quadrants of 512 px (dense series)",
+             mod="Sentinel-1 RTC same-orbit series (ours, Planetary Computer)", bands="VV, VH",
              used=True,
-             steps=f"{span(g['steps']['S1_year'])} dates per year stored; "
-                   f"{span(g['steps']['S1_window'])} in the 6-month window read",
-             cadence="irregular, every pass of GEOID's orbits",
-             ours="calendar months → single dates (consecutive-date pairs)"),
+             steps=f"monthly (train): {span(g['monthly']['passes'])} passes, every "
+                   f"~{g['monthly']['gap_days']:.0f} d; dense (test): {span(g['dense']['passes'])} "
+                   f"passes, every ~{g['dense']['gap_days']:.0f} d; windows of 8",
+             cadence="passes of the post scene's relative orbit",
+             ours="coarse S64 / S128 on every timestep → selected S32 / S64 crops"),
         dict(mod="Sentinel-1 GRD", bands="VV, VH", used=False,
              steps="2 (pre, post)", cadence="event pair",
              ours="— (earlier pre/post baseline only)"),
@@ -263,15 +257,19 @@ def pastis_example(pid: str, ncols: int) -> dict:
     s2, s1 = s.modalities["S2"], s.modalities["S1A"]
     f2 = poster.s2_rgb_series(s2.data.numpy(), [2, 1, 0])
     f1 = poster.s1_rgb_series(s1.data[:, 0].numpy(), s1.data[:, 1].numpy())
-    i2, i1 = evenly(len(f2), ncols), evenly(len(f1), ncols)
+    # S2: clear dates only (display test: < 20% of pixels near white after the series stretch)
+    good = [t for t in range(len(f2)) if (np.asarray(f2[t]).min(-1) > 0.9).mean() < 0.2]
+    i2 = [good[i] for i in evenly(len(good), ncols)]
+    i1 = evenly(len(f1), ncols)
     label = s.target.numpy().astype(int)
     present = [c for c in np.unique(label)]
     return dict(
         name="pastis", title=f"PASTIS-R · patch {pid}",
-        sub="crop type · 128 × 128 px at 10 m",
-        rows=[(f"Sentinel-2 RGB\n{len(i2)} of {len(f2)} dates",
+        sub=f"crop type · 10 m · 128 × 128 px · median {ST['pastis']['steps']['S2'][1]} S2 / "
+            f"{ST['pastis']['steps']['S1A'][1]} S1 dates",
+        rows=[(f"S2\n({len(i2)} of {len(f2)})",
                [(f2[i], fmt(s2.time.start[i])) for i in i2]),
-              (f"Sentinel-1 asc.\n{len(i1)} of {len(f1)} dates",
+              (f"S1\n({len(i1)} of {len(f1)})",
                [(f1[i], fmt(s1.time.start[i])) for i in i1])],
         label=poster.colorize(label, poster.PASTIS_COLORS), label_title="crop type",
         legend=[Patch(fc=poster.PASTIS_COLORS[c], ec="0.5", lw=0.4, label=CLASS_NAMES[c])
@@ -330,12 +328,13 @@ def planteur_example(pid: str | None, ncols: int) -> dict:
     label = s.target.numpy().astype(int)
     return dict(
         name="planteur", title=f"PLANTEUR · patch {pid} ({s.meta['island']}, {split})",
-        sub=f"crop type · 128 × 128 px at 10 m · {s2.num_frames} S2 and {s1.num_frames} S1 dates "
-            f"in 2018-09..2019-12; {len(good)} of {len(year(s2))} S2 dates in 2019 clear (display test: ≥ 90% of pixels "
-            f"with B02 < {PLANTEUR_CLEAR_B02} and B08 > {PLANTEUR_LIT_B08})",
-        rows=[(f"Sentinel-2 RGB\n{len(i2)} of {len(good)} clear\n2019 dates",
+        sub=f"crop type · 10 m · 128 × 128 px · median {ST['planteur']['steps']['S2'][1]} S2 / "
+            f"{ST['planteur']['steps']['S1'][1]} S1 dates",
+        # S2 shown: clear 2019 dates (display only: >= 90% of pixels with B02 < PLANTEUR_CLEAR_B02
+        # and B08 > PLANTEUR_LIT_B08)
+        rows=[(f"S2\n({len(i2)} of {s2.num_frames})",
                [(f, fmt(s2.time.start[t])) for f, t in zip(f2, i2)]),
-              (f"Sentinel-1 A + D\n{len(i1)} of {len(y1)}\n2019 dates",
+              (f"S1\n({len(i1)} of {s1.num_frames})",
                [(f, fmt(s1.time.start[t])) for f, t in zip(f1, i1)])],
         label=poster.colorize(label, PLANTEUR_COLORS), label_title="crop type",
         legend=[Patch(fc=PLANTEUR_COLORS[c], ec="0.5", lw=0.4,
@@ -371,65 +370,56 @@ def biomassters_example(chip: str | None, ncols: int) -> dict:
     ok = (s1.data[:, :2] != 0).any(1).numpy()     # the ascending pass's own nodata
     f1 = poster.s1_rgb_series(s1.data[:, 0].numpy(), s1.data[:, 1].numpy(), ok)
     mon = [m[:3] for m in MONTHS]
+    sh = evenly(12, ncols)
     agbm = s.target.numpy()
     vmax = float(np.percentile(agbm, 99.5))
     return dict(
         name="biomassters", title=f"BioMassters · chip {chip} ({split})",
-        sub="above-ground biomass · 256 × 256 px at 10 m · year withheld",
-        rows=[("Sentinel-2 RGB\n12 monthly slots",
-               [(f2[i] if bool(s2.frame_valid[i]) else None, mon[i]) for i in range(12)]),
-              ("Sentinel-1 asc.\n12 monthly slots",
-               [(f1[i] if bool(s1.frame_valid[i]) else None, mon[i]) for i in range(12)])],
+        sub="above-ground biomass · 10 m · 256 × 256 px · 12 monthly composites",
+        rows=[(f"S2\n({len(sh)} of 12)",
+               [(f2[i] if bool(s2.frame_valid[i]) else None, mon[i]) for i in sh]),
+              (f"S1\n({len(sh)} of 12)",
+               [(f1[i] if bool(s1.frame_valid[i]) else None, mon[i]) for i in sh])],
         label=plt.get_cmap("YlGn")(np.clip(agbm / vmax, 0, 1))[..., :3],
         label_title="biomass (t/ha)", cbar=("YlGn", 0, vmax, "t/ha"))
 
 
-def geoid_pick(ds, n_scan: int = 4000, seed: int = 0) -> int:
-    """A chip whose flood is visible in S1: 25-60% flood pixels and the largest VV drop over
-    them between the last date before the post scene and the post scene."""
-    rng = np.random.default_rng(seed)
-    best, best_i = -1.0, 0
-    for i in rng.choice(len(ds), min(n_scan, len(ds)), replace=False):
-        s = ds[int(i)]
-        lab = s.target.numpy()
-        fl = (lab == 2).mean()
-        if not 0.25 <= fl <= 0.6 or (lab == 255).any():
-            continue
-        m = s.modalities["S1"]
-        days = m.time.start.numpy()
-        post = int(np.argmin(np.abs(days - s.meta["post_day"])))
-        if post < 6 or post > len(days) - 6 or len(days) < 24:
-            continue
-        vv = m.data[:, 0].numpy()
-        drop = float((vv[post - 1] - vv[post])[lab == 2].mean()
-                     - (vv[post - 1] - vv[post])[lab == 0].mean())
-        if drop > best:
-            best, best_i = drop, int(i)
-    return best_i
+ST = json.loads((OUT / "dataset_stats.json").read_text()) if (OUT / "dataset_stats.json").exists() \
+    else None                    # dataset-wide series lengths for the subtitles (refreshed in main)
+GEOID_REC = "EMSR275-1-4_q1"     # the flood-tracking paper example (exp.viz.geoid_track_example)
 
 
 def geoid_example(chip: str | None, ncols: int) -> dict:
-    ds = GeoidSeriesDataset("test", {"S1": All()})
-    ids = ds._native_ids("test")
-    i = ids.index(chip) if chip else geoid_pick(ds)
-    s = ds[i]
-    m = s.modalities["S1"]
-    days = m.time.start.numpy()
-    post = int(np.argmin(np.abs(days - s.meta["post_day"])))
-    f = poster.gray_series(m.data[:, 0].numpy(), m.pixel_valid.numpy())
-    lo = max(0, min(post - ncols // 2, len(days) - ncols))
-    shown = list(range(lo, min(lo + ncols, len(days))))
-    label = s.target.numpy()
-    frac = {k: (label == k).mean() for k in GEOID_NAMES}
+    """The data the flood-tracking models read (exp.geoidchange.tiletrack): one 512 px quadrant
+    of a GEOID-Flood scene, as the monthly same-orbit series the models are TRAINED on
+    (MonthlyTrack; temporal CutMix not applied here) and the dense same-orbit series they are
+    TESTED on (Track), each an 8-timestep window holding the labelled date at position 4 (the
+    evaluation position). Label: GEOID-Flood's 3-class map, which exists for that date only."""
+    from exp.geoidchange.tiletrack import MonthlyTrack, Track
+    want = chip or GEOID_REC
+    rows, mark = [], []
+    for r, (name, ds) in enumerate((("monthly", MonthlyTrack("test", 8)),
+                                    ("dense", Track("test", 8, three=True)))):
+        ds.k_post = 4
+        i = next(i for i, rr in enumerate(ds.recs) if f"{rr['key']}_q{rr['quad']}" == want)
+        x, _, valid, k, y, rday = ds[i][:6]
+        f = poster.gray_series(x[:, 0])
+        gap = int(np.median(np.diff(rday)))
+        rows.append((f"S1 {name}\n({len(x)} of {len(ds.recs[i]['idx'])})",
+                     [(f[t] if valid[t] else None, "labelled date" if t == k else
+                       f"{int(round(rday[t])):+d} d") for t in range(len(x))]))
+        mark.append((r, int(k)))
+    label = y.astype(int).copy()
+    label[label < 0] = 255
+    frac = {c: (label == c).mean() for c in GEOID_NAMES}
     return dict(
-        name="geoid", title=f"GEOID-Flood S1 series · chip {ids[i]}",
-        sub=f"flood mapping · 64 × 64 px at 10 m · {len(days)} dates in the 6-month window",
-        rows=[(f"Sentinel-1 VV (dB)\n{len(shown)} of {len(days)} dates",
-               [(f[t], fmt(days[t])) for t in shown])],
-        mark=(0, shown.index(post)), mark_text="post-event scene",
-        label=poster.colorize(label, GEOID_COLORS), label_title="flood map",
-        legend=[Patch(fc=GEOID_COLORS[k], ec="0.5", lw=0.4, label=GEOID_NAMES[k])
-                for k in GEOID_NAMES if frac[k] > 0])
+        name="geoid", title=f"GEOID-Flood S1 series · {want.replace('_q', ' quadrant ')} (test)",
+        sub=f"flood mapping · 10 m · 512 × 512 px · median {ST['geoid']['monthly']['passes'][1]} "
+            f"monthly (train) / {ST['geoid']['dense']['passes'][1]} dense (test) S1 passes",
+        rows=rows, mark=mark, mark_text="GEOID-Flood label",
+        label=poster.colorize(label, GEOID_COLORS), label_title="3-class flood map",
+        legend=[Patch(fc=GEOID_COLORS[c], ec="0.5", lw=0.4, label=GEOID_NAMES[c])
+                for c in GEOID_NAMES if frac[c] > 0])
 
 
 def yieldsat_example(field: str | None, ncols: int) -> dict:
@@ -455,120 +445,141 @@ def yieldsat_example(field: str | None, ncols: int) -> dict:
     rgb = np.asarray(s2[shown][:, [3, 2, 1]]).astype(np.float32)          # (n, 3, H, W)
     lo, hi = np.percentile(rgb.transpose(0, 2, 3, 1)[inside[shown]], [1, 99])   # one for R, G, B
     frames = {t: poster._stretch(x.transpose(1, 2, 0), lo, hi, 0.8) for t, x in zip(shown, rgb)}
-    imgs = []
+    # second row: false colour NIR / red / green (B08, B04, B03), same dates, its own stretch
+    fc = np.asarray(s2[shown][:, [7, 3, 2]]).astype(np.float32)
+    lo2, hi2 = np.percentile(fc.transpose(0, 2, 3, 1)[inside[shown]], [1, 99], axis=0)   # per band
+    frames2 = {t: poster._stretch(x.transpose(1, 2, 0), lo2, hi2, 0.8) for t, x in zip(shown, fc)}
+    imgs, imgs2 = [], []
     for t in shown:
-        img = frames[t].copy()
-        img[~inside[t]] = 1.0                                   # outside the polygon: white
-        imgs.append((img, fmt(f["raw_days"][t])))
+        for fr, out in ((frames, imgs), (frames2, imgs2)):
+            img = fr[t].copy()
+            img[~inside[t]] = 1.0                               # outside the polygon: white
+            out.append((img, fmt(f["raw_days"][t])))
     vmin, vmax = np.nanpercentile(target, [1, 99])
     lab = plt.get_cmap("viridis")(np.clip((target - vmin) / (vmax - vmin), 0, 1))[..., :3]
     lab[~np.isfinite(target)] = 1.0
     return dict(
         name="yieldsat", title=f"YieldSAT · {f['country']}, {f['crop']} {f['year']}",
-        sub=f"yield · field box {f['H']} × {f['W']} px at 10 m · seeded {f['seeding']}, "
-            f"harvested {f['harvest']} · {len(clear)} dates, {len(good)} of them clear "
-            f"over the field",
-        rows=[(f"Sentinel-2 RGB\n{len(shown)} of {len(good)} clear dates", imgs)],
-        label=lab, label_title="yield (t/ha)", cbar=("viridis", float(vmin), float(vmax), "t/ha"),
+        sub=f"crop yield · 10 m · {f['H']} × {f['W']} px field box · median "
+            f"{ST['yieldsat']['steps']['S2_raw'][1]} S2 dates",
+        rows=[(f"S2\n({len(shown)} of {len(clear)})", imgs),
+              (f"S2 NIR, R, G\n({len(shown)} of {len(clear)})", imgs2)],
+        label=lab, label_title="yield", cbar=("viridis", float(vmin), float(vmax), "t/ha"),
         field=field)
 
 
-def block_height(ex: dict, cell: float) -> float:
-    return 0.53 + len(ex["rows"]) * (cell + 0.2) + 0.25
+# ---------------------------------------------------------------- layout (inches, at print size)
+PAGE_W = 6.875                 # full text width; the figure is a full appendix page with ~6 caption lines
+LEFT, GAP, DATE_H = 0.8, 0.03, 0.12        # row-name margin, gap between frames, date line above frames
+LAB_GAP, LEG_W = 0.12, 1.08                # label panel offset from the frames, legend / colour bar room
+TITLE_H, SUB_LINE, BLOCK_GAP = 0.16, 0.115, 0.1
+FS = dict(title=8, sub=6.5, row=6.5, date=5, label=6.5, legend=5.3, mark=5.5)
+
+
+def cell_size(ncols: int) -> float:
+    """Frame side: ncols frames + a label panel two frames (+ one date line) wide fill the page."""
+    return (PAGE_W - LEFT - ncols * GAP - LAB_GAP - DATE_H - LEG_W) / (ncols + 2)
+
+
+def sub_lines(ex: dict, ncols: int) -> list[str]:
+    import textwrap
+    width = int((PAGE_W - LEFT) / (0.0062 * FS["sub"]))         # characters per line
+    return textwrap.wrap(ex["sub"], width)
+
+
+def block_height(ex: dict, cell: float, ncols: int) -> float:
+    return (TITLE_H + len(sub_lines(ex, ncols)) * SUB_LINE + 0.06
+            + len(ex["rows"]) * (cell + DATE_H) + BLOCK_GAP + (0.09 if ex.get("mark") else 0))
 
 
 def draw_block(fig, ex: dict, y_top: float, W: float, H: float, cell: float, ncols: int):
-    """One dataset: title line, its modality rows (time runs left to right), the label on the
-    right with its legend / colour bar. Coordinates in inches from the top-left."""
-    left, gap, date_h = 1.15, 0.04, 0.2
-    fig.text(left / W, 1 - (y_top + 0.14) / H, ex["title"], fontsize=10, weight="bold",
+    """One dataset: title, wrapped subtitle, its modality rows (time runs left to right), the label
+    on the right with its legend / colour bar. Coordinates in inches from the top-left."""
+    def at(x, y):
+        return x / W, 1 - y / H
+    fig.text(*at(LEFT, y_top + TITLE_H / 2), ex["title"], fontsize=FS["title"], weight="bold",
              color=INK, va="center")
-    fig.text(left / W, 1 - (y_top + 0.33) / H, ex["sub"], fontsize=7.5, color=MUTED,
-             va="center")
-    y = y_top + 0.5
+    y = y_top + TITLE_H
+    for ln in sub_lines(ex, ncols):
+        fig.text(*at(LEFT, y + SUB_LINE / 2), ln, fontsize=FS["sub"], color=MUTED, va="center")
+        y += SUB_LINE
+    y += 0.06
+    y_rows = y
+    marks = ex.get("mark")
+    marks = marks if isinstance(marks, list) else [marks]
     for r, (name, frames) in enumerate(ex["rows"]):
-        fig.text((left - 0.1) / W, 1 - (y + date_h + cell / 2) / H, name, ha="right",
-                 va="center", fontsize=7.5, color=INK)
+        fig.text(*at(LEFT - 0.05, y + DATE_H + cell / 2), name, ha="right", va="center",
+                 fontsize=FS["row"], color=INK, linespacing=1.1)
         for c, (img, date) in enumerate(frames):
-            x0 = left + c * (cell + gap)
-            fig.text((x0 + cell / 2) / W, 1 - (y + date_h - 0.03) / H, date, ha="center",
-                     va="bottom", fontsize=5.6, color=MUTED)
+            x0 = LEFT + c * (cell + GAP)
+            fig.text(*at(x0 + cell / 2, y + DATE_H - 0.02), date, ha="center", va="bottom",
+                     fontsize=FS["date"], color=MUTED)
             if img is None:                     # no frame in this slot
                 fig.patches.append(plt.Rectangle(
-                    (x0 / W, 1 - (y + date_h + cell) / H), cell / W, cell / H, fill=False,
-                    ec=RULE, lw=0.4, ls=(0, (2, 2)), transform=fig.transFigure))
+                    at(x0, y + DATE_H + cell), cell / W, cell / H, fill=False, ec=RULE, lw=0.4,
+                    ls=(0, (2, 2)), transform=fig.transFigure))
                 continue
-            ax = fig.add_axes([x0 / W, 1 - (y + date_h + cell) / H, cell / W, cell / H])
+            ax = fig.add_axes([*at(x0, y + DATE_H + cell), cell / W, cell / H])
             ax.imshow(img, interpolation="nearest")
             ax.set_xticks([]), ax.set_yticks([])
-            marked = ex.get("mark") == (r, c)
+            marked = (r, c) in marks
             for sp in ax.spines.values():
-                sp.set_linewidth(1.8 if marked else 0.4)
+                sp.set_linewidth(1.2 if marked else 0.3)
                 sp.set_color("#eb6834" if marked else RULE)
-            if marked:
-                fig.text((x0 + cell / 2) / W, 1 - (y + date_h + cell + 0.04) / H,
-                         ex["mark_text"], ha="center", va="top", fontsize=6, color="#eb6834")
-        y += cell + date_h
-    # the label: as tall as the rows together (at most 2 cells), right of the grid
-    rows_h = len(ex["rows"]) * (cell + date_h) - date_h
-    lab = min(rows_h, 2 * cell + date_h)
-    lx = left + ncols * (cell + gap) + 0.35
-    ly = y_top + 0.5 + date_h + (rows_h - lab) / 2
+            if marked and r == len(ex["rows"]) - 1:
+                fig.text(*at(x0 + cell / 2, y + DATE_H + cell + 0.025), ex["mark_text"],
+                         ha="center", va="top", fontsize=FS["mark"], color="#eb6834")
+        y += cell + DATE_H
+    # the label: as tall as the rows together (at most 2 frames + a date line), right of the grid
+    rows_h = len(ex["rows"]) * (cell + DATE_H) - DATE_H
+    lab = min(rows_h, 2 * cell + DATE_H)
+    lx = LEFT + max(len(f) for _, f in ex["rows"]) * (cell + GAP) - GAP + LAB_GAP
+    ly = y_rows + DATE_H + (rows_h - lab) / 2
     h, w = ex["label"].shape[:2]
     lw = lab * w / h
-    ax = fig.add_axes([lx / W, 1 - (ly + lab) / H, lw / W, lab / H])
+    ax = fig.add_axes([*at(lx, ly + lab), lw / W, lab / H])
     ax.imshow(ex["label"], interpolation="nearest")
     ax.set_xticks([]), ax.set_yticks([])
     for sp in ax.spines.values():
-        sp.set_linewidth(0.4), sp.set_color(RULE)
-    fig.text((lx + lw / 2) / W, 1 - (ly - 0.04) / H, "label: " + ex["label_title"],
-             ha="center", va="bottom", fontsize=7.5, color=INK)
-    kx = lx + lw + 0.15
+        sp.set_linewidth(0.3), sp.set_color(RULE)
+    fig.text(*at(lx + lw / 2, ly - 0.02), "label: " + ex["label_title"], ha="center",
+             va="bottom", fontsize=FS["label"], color=INK)
+    kx = lx + lw + 0.06
     if ex.get("legend"):
-        fig.legend(handles=ex["legend"], loc="upper left", frameon=False, fontsize=6.2,
-                   ncol=2 if len(ex["legend"]) > 6 else 1, handlelength=1.0, columnspacing=0.8,
-                   labelspacing=0.3, bbox_to_anchor=(kx / W, 1 - (ly - 0.05) / H))
+        fig.legend(handles=ex["legend"], loc="upper left", frameon=False, fontsize=FS["legend"],
+                   ncol=1, handlelength=0.9, handleheight=0.9,
+                   handletextpad=0.35, columnspacing=0.5, labelspacing=0.18, borderaxespad=0,
+                   borderpad=0, bbox_to_anchor=at(kx, ly))
     if ex.get("cbar"):
         cmap, vmin, vmax, unit = ex["cbar"]
-        cax = fig.add_axes([kx / W, 1 - (ly + lab) / H, 0.09 / W, lab / H])
+        cax = fig.add_axes([*at(kx, ly + lab), 0.06 / W, lab / H])
         cb = fig.colorbar(plt.cm.ScalarMappable(plt.Normalize(vmin, vmax), cmap), cax=cax)
-        cb.set_label(unit, fontsize=6.5)
-        cb.ax.tick_params(labelsize=6, length=2)
-        cb.outline.set_linewidth(0.4)
+        cb.set_label(unit, fontsize=FS["legend"])
+        cb.ax.tick_params(labelsize=FS["legend"], length=1.5, width=0.4, pad=1)
+        cb.outline.set_linewidth(0.3)
 
 
-def save_examples(examples: list[dict], ncols: int, cell: float = 0.86):
-    W = 1.15 + ncols * (cell + 0.04) + 0.35 + 2 * cell + 2.6
+def save_examples(examples: list[dict], ncols: int):
+    W, cell = PAGE_W, cell_size(ncols)
 
     def render(exs, name):
-        H = sum(block_height(e, cell) for e in exs) + 0.15
+        H = sum(block_height(e, cell, ncols) for e in exs) - BLOCK_GAP + 0.04
         fig = plt.figure(figsize=(W, H), facecolor="white")
-        y = 0.1
+        y = 0.02
         for e in exs:
             draw_block(fig, e, y, W, H, cell, ncols)
-            y += block_height(e, cell)
-        for ext in ("png", "pdf"):
-            fig.savefig(OUT / f"{name}.{ext}", dpi=300)
+            y += block_height(e, cell, ncols)
+        fig.savefig(OUT.parent / f"{name}.pdf", dpi=400)       # figures/paper/ (Overleaf name)
         plt.close(fig)
-        print("wrote", OUT / f"{name}.png")
+        print("wrote", OUT.parent / f"{name}.pdf", f"{W:.2f} x {H:.2f} in, frames {cell:.2f} in")
 
-    render(examples, "examples")
-    for e in examples:
-        render([e], f"example_{e['name']}")
-        d = OUT / "frames" / e["name"]
-        d.mkdir(parents=True, exist_ok=True)
-        for name, frames in e["rows"]:
-            tag = name.split("\n")[0].replace(" ", "_").replace(".", "")
-            for i, (img, date) in enumerate(frames):
-                if img is not None:
-                    poster.save_png(img, d / f"{tag}_{i:02d}_{date}.png", 512)
-        poster.save_png(e["label"], d / "label.png", 512)
+    render(examples, "14_dataset-overview")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--only", choices=["table", "examples"])
-    ap.add_argument("--ncols", type=int, default=12, help="timesteps shown per row")
+    ap.add_argument("--ncols", type=int, default=8, help="timesteps shown per row")
     ap.add_argument("--pastis_id", default="40091")
     ap.add_argument("--planteur_id", default=None)
     ap.add_argument("--biomassters_chip", default=None)
@@ -579,7 +590,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     if a.only != "examples":
         path = OUT / "dataset_stats.json"
-        st = stats(a.bio_every)
+        global ST
+        st = ST = stats(a.bio_every)
         path.write_text(json.dumps(st, indent=1))
         write_table(st)
     if a.only != "table":

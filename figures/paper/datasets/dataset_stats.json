@@ -75,23 +75,29 @@
   }
  },
  "geoid": {
-  "chips": {
-   "train": 211725,
-   "val": 32259,
-   "test": 46048
-  },
-  "tiles_counted": 2134,
-  "steps": {
-   "S1_year": [
-    20,
-    58,
-    124
+  "monthly": {
+   "train": 5077,
+   "val": 480,
+   "test": 1381,
+   "scenes_test": 506,
+   "passes": [
+    9,
+    13,
+    13
    ],
-   "S1_window": [
-    7,
-    29,
-    64
-   ]
+   "gap_days": 30.0
+  },
+  "dense": {
+   "train": 5073,
+   "val": 480,
+   "test": 1381,
+   "scenes_test": 506,
+   "passes": [
+    12,
+    14,
+    14
+   ],
+   "gap_days": 6.0
   }
  },
  "yieldsat": {

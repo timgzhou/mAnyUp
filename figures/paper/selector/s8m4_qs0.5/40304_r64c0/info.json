@@ -1,0 +1,51 @@
+{
+ "tile": "40304@r64c0",
+ "run": "mixres_pastis_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50xhr_n0_c4_seed0_a736def1",
+ "crops": 393,
+ "windows_picked": 131,
+ "windows": 256,
+ "picked_per_season": {
+  "Oct\u2013Dec": 0,
+  "Jan\u2013Mar": 51,
+  "Apr\u2013Jun": 80,
+  "Jul\u2013Sep": 0
+ },
+ "mean_attention": {
+  "Oct\u2013Dec": 0.011,
+  "Jan\u2013Mar": 0.371,
+  "Apr\u2013Jun": 0.61,
+  "Jul\u2013Sep": 0.008
+ },
+ "season_loss_mean": {
+  "Oct\u2013Dec": 1.45,
+  "Jan\u2013Mar": 0.5,
+  "Apr\u2013Jun": 1.079,
+  "Jul\u2013Sep": 1.68
+ },
+ "lr_loss_mean_picked_vs_not": [
+  0.794,
+  0.211
+ ],
+ "labelled_share_picked_vs_not": [
+  0.997,
+  0.999
+ ],
+ "mistr_loss_mean_picked_vs_not": [
+  0.478,
+  0.211
+ ],
+ "pixel_acc_lr_vs_mistr": [
+  0.8383,
+  0.8987
+ ],
+ "pixels_fixed_broken": [
+  347,
+  100
+ ],
+ "pixels_fixed_broken_outside_selection": [
+  0,
+  0
+ ],
+ "loss_scale_max": 4.5,
+ "s2": "median composites of the raw acquisitions (display only)"
+}

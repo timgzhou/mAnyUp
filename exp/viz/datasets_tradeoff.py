@@ -263,6 +263,10 @@ def legacy_fixed(task, fam):
         name = (f"inject_fft_{task}_tiny_none_native_set{'_lrall' if fam == 'mon' else ''}"
                 f"{'' if ps == 16 else f'_lrps{ps}'}_lr0.001_{ep}")
         r = f[f.run.astype(str).str.fullmatch(re.escape(name) + r"(_seed\d+)?")]
+        # (monthly ps16 / ps8 seed 0 ran at batch 8, every other fixed run at the task's 32:
+        # where batch-32 runs exist, the mean is over those only; repeats via fixed_sweep.sh)
+        if ps != 2 and (r.batch_size == 32).any():
+            r = r[r.batch_size == 32]
         x = fl.get(name, GMAC_FALLBACK.get((task, fam), {}).get(ps))
         if XM != "gmacs":
             m = measured(task, "fixed")
@@ -458,10 +462,12 @@ def draw_paper(name):
         left = (span.x0 + span.x1 - w1 - gap - w2) / 2
         leg.set_bbox_to_anchor((left, 0.0), transform=fig.transFigure)
         leg2.set_bbox_to_anchor((left + w1 + gap, 0.0), transform=fig.transFigure)
-        out = Path(f"figures/datasets_tradeoff_{name}{XT.replace('-', '_')}"
-                   f"{'' if XM == 'gmacs' else '_' + XM}.png")
-        for o, dpi in ((out, 300), (out.with_suffix(".pdf"), None)):   # (no empty margin)
-            fig.savefig(o, dpi=dpi, facecolor=rp.SURFACE, bbox_inches="tight", pad_inches=0.02)
+        # paper figure (GMACs) -> pdf in figures/paper; mem / speed siblings -> png
+        out = (Path("figures/paper/03_MiSTR-result.pdf")      # (Overleaf figs/ name)
+               if XM == "gmacs" else
+               Path(f"figures/datasets_tradeoff_{name}{XT.replace('-', '_')}_{XM}.png"))
+        fig.savefig(out, dpi=None if out.suffix == ".pdf" else 300, facecolor=rp.SURFACE,
+                    bbox_inches="tight", pad_inches=0.02)   # (no empty margin)
         plt.close(fig)
     K, LABEL_PS, JOIN, LABEL_PT = 1.0, None, True, None
     print(out)

@@ -1,0 +1,78 @@
+== yieldsat_raw (mixres_yieldsat_raw_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50_n0_c4_seed0_ee60c595): 1081 tiles scanned, 3 qualify, 2 with improved >= 2x worsened
+== planteur (mixres_planteur_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50_n0_c4_seed0_cb3f78b8): 1772 tiles scanned, 58 qualify, 40 with improved >= 2x worsened
+1 2657@r64c64      gain +0.050 (acc) better/worse 240/35 rho 0.94 picked 0.48 saved 0.66 picks per season {"Jan–Mar": 0.5, "Apr–Jun": 0.13, "Jul–Sep": 0.06, "Oct–Dec": 0.31}
+2 1202@r64c0       gain +0.040 (acc) better/worse 199/37 rho 0.96 picked 0.56 saved 0.33 picks per season {"Jan–Mar": 0.17, "Apr–Jun": 0.08, "Jul–Sep": 0.06, "Oct–Dec": 0.69}
+3 1056@r0c0        gain +0.034 (acc) better/worse 215/77 rho 0.98 picked 0.37 saved 0.33 picks per season {"Jan–Mar": 0.33, "Apr–Jun": 0.02, "Jul–Sep": 0.02, "Oct–Dec": 0.63}
+4 1204@r64c64      gain +0.029 (acc) better/worse 117/0 rho 1.00 picked 0.22 saved 0.53 picks per season {"Jan–Mar": 0.36, "Apr–Jun": 0.0, "Jul–Sep": 0.0, "Oct–Dec": 0.64}
+== pastis (mixres_pastis_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50xhr_n0_c4_seed0_a736def1): 1984 tiles scanned, 154 qualify, 93 with improved >= 2x worsened
+1 40141@r0c0       gain +0.093 (acc) better/worse 397/51 rho 0.73 picked 0.52 saved 0.39 picks per season {"Oct–Dec 18": 0.0, "Jan–Mar 19": 0.35, "Apr–Jun 19": 0.65, "Jul–Sep 19": 0.0}
+2 40059@r0c0       gain +0.091 (acc) better/worse 288/61 rho 0.62 picked 0.45 saved 0.71 picks per season {"Oct–Dec 18": 0.0, "Jan–Mar 19": 0.34, "Apr–Jun 19": 0.66, "Jul–Sep 19": 0.0}
+3 40394@r0c0       gain +0.070 (acc) better/worse 425/143 rho 0.79 picked 0.57 saved 0.50 picks per season {"Oct–Dec 18": 0.0, "Jan–Mar 19": 0.31, "Apr–Jun 19": 0.69, "Jul–Sep 19": 0.0}
+4 20342@r64c64     gain +0.069 (acc) better/worse 325/63 rho 0.39 picked 0.56 saved 0.26 picks per season {"Oct–Dec 18": 0.0, "Jan–Mar 19": 0.31, "Apr–Jun 19": 0.69, "Jul–Sep 19": 0.0}
+== biomassters (mixres_biomassters_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o10_n0_c4_seed0_766512f5): 2000 tiles scanned, 114 qualify, 31 with improved >= 2x worsened
+1 c2037b1f@r64c64  gain +0.173 (rel. RMSE) better/worse 452/183 rho 0.79 picked 0.24 saved 0.35 picks per season {"Sep–Nov 00": 0.0, "Dec–Feb 00": 0.0, "Mar–May 01": 0.44, "Jun–Aug 01": 0.56}
+2 ec3ae086@r128c64 gain +0.163 (rel. RMSE) better/worse 1141/396 rho 0.52 picked 0.55 saved 0.37 picks per season {"Sep–Nov 00": 0.1, "Dec–Feb 00": 0.0, "Mar–May 01": 0.24, "Jun–Aug 01": 0.66}
+3 bb956810@r64c128 gain +0.061 (rel. RMSE) better/worse 610/300 rho 0.92 picked 0.41 saved 0.33 picks per season {"Sep–Nov 00": 0.18, "Dec–Feb 00": 0.0, "Mar–May 01": 0.08, "Jun–Aug 01": 0.75}
+4 ef7f9325@r64c192 gain +0.053 (rel. RMSE) better/worse 584/272 rho 0.67 picked 0.57 saved 0.26 picks per season {"Sep–Nov 00": 0.0, "Dec–Feb 00": 0.73, "Mar–May 01": 0.0, "Jun–Aug 01": 0.27}
+== yieldsat_raw (mixres_yieldsat_raw_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50_n0_c4_seed0_ee60c595) min_rho 0.0 max_white 0.5: 1081 tiles scanned, 12 qualify, 5 with improved >= 2x worsened
+1 Argentina_DUP1_farm22_field215_soybean_2024@r52c-15 gain +0.101 (rel. RMSE) better/worse 446/33 rho 0.25 picked 0.31 saved 0.71 picks per season {"Oct–Dec 23": 0.16, "Jan–Mar 24": 0.84, "Apr–Jun 24": 0.0}
+== biomassters (mixres_biomassters_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o10_n0_c4_seed0_766512f5) min_rho 0.3 max_white 0.1: 2000 tiles scanned, 114 qualify, 31 with improved >= 2x worsened
+1 c2037b1f@r64c64  gain +0.173 (rel. RMSE) better/worse 452/183 rho 0.79 picked 0.24 saved 0.35 picks per season {"Sep–Nov": 0.0, "Dec–Feb": 0.0, "Mar–May": 0.44, "Jun–Aug": 0.56}
+2 ec3ae086@r128c64 gain +0.163 (rel. RMSE) better/worse 1141/396 rho 0.52 picked 0.55 saved 0.37 picks per season {"Sep–Nov": 0.1, "Dec–Feb": 0.0, "Mar–May": 0.24, "Jun–Aug": 0.66}
+3 bb956810@r64c128 gain +0.061 (rel. RMSE) better/worse 610/300 rho 0.92 picked 0.41 saved 0.33 picks per season {"Sep–Nov": 0.18, "Dec–Feb": 0.0, "Mar–May": 0.08, "Jun–Aug": 0.75}
+4 ef7f9325@r64c192 gain +0.053 (rel. RMSE) better/worse 584/272 rho 0.67 picked 0.57 saved 0.26 picks per season {"Sep–Nov": 0.0, "Dec–Feb": 0.73, "Mar–May": 0.0, "Jun–Aug": 0.27}
+== yieldsat_raw (mixres_yieldsat_raw_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50_n0_c4_seed0_ee60c595) min_rho 0.0 max_white 0.5: 1081 tiles scanned, 12 qualify, 5 with improved >= 2x worsened
+1 Argentina_DUP1_farm37_field393_soybean_2021@r109c53 gain +0.105 (rel. RMSE) better/worse 762/142 rho 0.15 picked 0.56 saved 0.43 picks per season {"Oct–Dec 20": 0.08, "Jan–Mar 21": 0.69, "Apr–Jun 21": 0.22}
+2 Argentina_DUP1_farm22_field215_soybean_2024@r52c-15 gain +0.101 (rel. RMSE) better/worse 446/33 rho 0.25 picked 0.31 saved 0.71 picks per season {"Oct–Dec 23": 0.16, "Jan–Mar 24": 0.84, "Apr–Jun 24": 0.0}
+3 Argentina_DUP1_farm13_field111_soybean_2022@r55c102 gain +0.021 (rel. RMSE) better/worse 86/16 rho 0.36 picked 0.50 saved 0.36 picks per season {"Oct–Dec 21": 0.64, "Jan–Mar 22": 0.18, "Apr–Jun 22": 0.18}
+4 Uruguay_DUP4_farm10_field317_soybean_2019@r63c62 gain +0.002 (rel. RMSE) better/worse 4/1 rho 0.17 picked 0.38 saved 0.52 picks per season {"Oct–Dec 18": 0.47, "Jan–Mar 19": 0.43, "Apr–Jun 19": 0.1}
+== pastis (mixres_pastis_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50xhr_n0_c4_seed0_a736def1) min_rho 0.3 max_white 0.1: 1984 tiles scanned, 159 qualify, 95 with improved >= 2x worsened
+1 40141@r0c0       gain +0.093 (acc) better/worse 397/52 rho 0.73 picked 0.52 saved 0.40 picks per season {"Oct–Dec": 0.0, "Jan–Mar": 0.36, "Apr–Jun": 0.64, "Jul–Sep": 0.0}
+2 40059@r0c0       gain +0.091 (acc) better/worse 287/60 rho 0.62 picked 0.45 saved 0.71 picks per season {"Oct–Dec": 0.0, "Jan–Mar": 0.34, "Apr–Jun": 0.66, "Jul–Sep": 0.0}
+3 20342@r64c64     gain +0.067 (acc) better/worse 320/66 rho 0.39 picked 0.55 saved 0.26 picks per season {"Oct–Dec": 0.0, "Jan–Mar": 0.31, "Apr–Jun": 0.69, "Jul–Sep": 0.0}
+4 40394@r0c0       gain +0.066 (acc) better/worse 407/142 rho 0.79 picked 0.57 saved 0.54 picks per season {"Oct–Dec": 0.0, "Jan–Mar": 0.3, "Apr–Jun": 0.7, "Jul–Sep": 0.0}
+== yieldsat_raw (mixres_yieldsat_raw_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50_n0_c4_seed0_ee60c595) min_rho 0.0 max_white 0.5: 1081 tiles scanned, 12 qualify, 5 with improved >= 2x worsened
+1 Argentina_DUP1_farm22_field215_soybean_2024@r52c49 gain +0.117 (rel. RMSE) better/worse 563/6 rho 0.36 picked 0.59 saved 0.61 picks per season {"Oct–Dec 23": 0.34, "Jan–Mar 24": 0.66, "Apr–Jun 24": 0.0}
+2 Argentina_DUP1_farm37_field393_soybean_2021@r109c53 gain +0.105 (rel. RMSE) better/worse 762/142 rho 0.15 picked 0.56 saved 0.43 picks per season {"Oct–Dec 20": 0.08, "Jan–Mar 21": 0.69, "Apr–Jun 21": 0.22}
+3 Argentina_DUP1_farm22_field215_soybean_2024@r52c-15 gain +0.101 (rel. RMSE) better/worse 446/33 rho 0.25 picked 0.31 saved 0.71 picks per season {"Oct–Dec 23": 0.16, "Jan–Mar 24": 0.84, "Apr–Jun 24": 0.0}
+4 Argentina_DUP1_farm13_field111_soybean_2022@r55c102 gain +0.021 (rel. RMSE) better/worse 86/16 rho 0.36 picked 0.50 saved 0.36 picks per season {"Oct–Dec 21": 0.64, "Jan–Mar 22": 0.18, "Apr–Jun 22": 0.18}
+== biomassters (mixres_biomassters_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o10_n0_c4_seed0_766512f5) min_rho 0.3 max_white 0.1: 2000 tiles scanned, 114 qualify, 31 with improved >= 2x worsened
+1 c2037b1f@r64c64  gain +0.173 (rel. RMSE) better/worse 452/183 rho 0.79 picked 0.24 saved 0.35 picks per season {"Sep–Nov": 0.0, "Dec–Feb": 0.0, "Mar–May": 0.44, "Jun–Aug": 0.56}
+2 ec3ae086@r128c64 gain +0.163 (rel. RMSE) better/worse 1141/396 rho 0.52 picked 0.55 saved 0.37 picks per season {"Sep–Nov": 0.1, "Dec–Feb": 0.0, "Mar–May": 0.24, "Jun–Aug": 0.66}
+3 bb956810@r64c128 gain +0.061 (rel. RMSE) better/worse 610/300 rho 0.92 picked 0.41 saved 0.33 picks per season {"Sep–Nov": 0.18, "Dec–Feb": 0.0, "Mar–May": 0.08, "Jun–Aug": 0.75}
+4 ef7f9325@r64c192 gain +0.053 (rel. RMSE) better/worse 584/272 rho 0.67 picked 0.57 saved 0.26 picks per season {"Sep–Nov": 0.0, "Dec–Feb": 0.73, "Mar–May": 0.0, "Jun–Aug": 0.27}
+== planteur (mixres_planteur_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50_n0_c4_seed0_cb3f78b8) min_rho 0.3 max_white 0.1: 4 tiles scanned, 4 qualify, 4 with improved >= 2x worsened
+1 2657@r64c64      gain +0.051 (acc) better/worse 242/35 rho 0.94 picked 0.48 saved 0.66 picks per season {"Jan–Mar": 0.5, "Apr–Jun": 0.13, "Jul–Sep": 0.06, "Oct–Dec": 0.31}
+2 1202@r64c0       gain +0.039 (acc) better/worse 197/36 rho 0.96 picked 0.57 saved 0.33 picks per season {"Jan–Mar": 0.18, "Apr–Jun": 0.08, "Jul–Sep": 0.06, "Oct–Dec": 0.68}
+3 1056@r0c0        gain +0.034 (acc) better/worse 215/75 rho 0.98 picked 0.37 saved 0.32 picks per season {"Jan–Mar": 0.33, "Apr–Jun": 0.02, "Jul–Sep": 0.02, "Oct–Dec": 0.63}
+4 1204@r64c64      gain +0.029 (acc) better/worse 117/0 rho 1.00 picked 0.22 saved 0.53 picks per season {"Jan–Mar": 0.36, "Apr–Jun": 0.0, "Jul–Sep": 0.0, "Oct–Dec": 0.64}
+== biomassters (mixres_biomassters_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o10_n0_c4_seed0_766512f5) min_rho 0.3 max_white 0.1: 4 tiles scanned, 4 qualify, 4 with improved >= 2x worsened
+1 c2037b1f@r64c64  gain +0.173 (rel. RMSE) better/worse 453/182 rho 0.80 picked 0.24 saved 0.35 picks per season {"Sep–Nov": 0.0, "Dec–Feb": 0.0, "Mar–May": 0.44, "Jun–Aug": 0.56}
+2 ec3ae086@r128c64 gain +0.168 (rel. RMSE) better/worse 1138/402 rho 0.52 picked 0.55 saved 0.33 picks per season {"Sep–Nov": 0.07, "Dec–Feb": 0.0, "Mar–May": 0.24, "Jun–Aug": 0.69}
+3 bb956810@r64c128 gain +0.062 (rel. RMSE) better/worse 610/298 rho 0.92 picked 0.41 saved 0.32 picks per season {"Sep–Nov": 0.18, "Dec–Feb": 0.0, "Mar–May": 0.08, "Jun–Aug": 0.75}
+4 ef7f9325@r64c192 gain +0.053 (rel. RMSE) better/worse 580/274 rho 0.67 picked 0.57 saved 0.26 picks per season {"Sep–Nov": 0.0, "Dec–Feb": 0.73, "Mar–May": 0.0, "Jun–Aug": 0.27}
+== biomassters (mixres_biomassters_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o10_n0_c4_seed0_766512f5) min_rho 0.3 max_white 0.1: 4 tiles scanned, 4 qualify, 4 with improved >= 2x worsened
+1 c2037b1f@r64c64  gain +0.173 (rel. RMSE) better/worse 452/180 rho 0.80 picked 0.24 saved 0.35 picks per season {"Sep–Nov": 0.0, "Dec–Feb": 0.0, "Mar–May": 0.44, "Jun–Aug": 0.56}
+2 ec3ae086@r128c64 gain +0.163 (rel. RMSE) better/worse 1143/396 rho 0.52 picked 0.55 saved 0.37 picks per season {"Sep–Nov": 0.1, "Dec–Feb": 0.0, "Mar–May": 0.24, "Jun–Aug": 0.66}
+3 bb956810@r64c128 gain +0.062 (rel. RMSE) better/worse 610/302 rho 0.92 picked 0.41 saved 0.32 picks per season {"Sep–Nov": 0.18, "Dec–Feb": 0.0, "Mar–May": 0.08, "Jun–Aug": 0.75}
+4 ef7f9325@r64c192 gain +0.053 (rel. RMSE) better/worse 579/277 rho 0.67 picked 0.57 saved 0.26 picks per season {"Sep–Nov": 0.0, "Dec–Feb": 0.73, "Mar–May": 0.0, "Jun–Aug": 0.27}
+== pastis (mixres_pastis_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50xhr_n0_c4_seed0_a736def1) min_rho 0.3 max_white 0.1: 4 tiles scanned, 4 qualify, 4 with improved >= 2x worsened
+1 40141@r0c0       gain +0.093 (acc) better/worse 394/51 rho 0.73 picked 0.52 saved 0.40 picks per season {"Oct–Dec": 0.0, "Jan–Mar": 0.36, "Apr–Jun": 0.64, "Jul–Sep": 0.0}
+2 40059@r0c0       gain +0.093 (acc) better/worse 289/59 rho 0.62 picked 0.46 saved 0.71 picks per season {"Oct–Dec": 0.0, "Jan–Mar": 0.35, "Apr–Jun": 0.65, "Jul–Sep": 0.0}
+3 20342@r64c64     gain +0.067 (acc) better/worse 320/66 rho 0.39 picked 0.55 saved 0.26 picks per season {"Oct–Dec": 0.0, "Jan–Mar": 0.31, "Apr–Jun": 0.69, "Jul–Sep": 0.0}
+4 40394@r0c0       gain +0.069 (acc) better/worse 423/145 rho 0.79 picked 0.57 saved 0.55 picks per season {"Oct–Dec": 0.0, "Jan–Mar": 0.33, "Apr–Jun": 0.67, "Jul–Sep": 0.0}
+== yieldsat_raw (mixres_yieldsat_raw_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50_n0_c4_seed0_ee60c595) min_rho 0.3 max_white 0.1: 4 tiles scanned, 2 qualify, 4 with improved >= 2x worsened
+1 Argentina_DUP1_farm22_field215_soybean_2024@r52c49 gain +0.118 (rel. RMSE) better/worse 557/7 rho 0.36 picked 0.59 saved 0.61 picks per season {"Oct–Dec 23": 0.35, "Jan–Mar 24": 0.65, "Apr–Jun 24": 0.0}
+2 Argentina_DUP1_farm37_field393_soybean_2021@r109c53 gain +0.105 (rel. RMSE) better/worse 766/146 rho 0.15 picked 0.56 saved 0.42 picks per season {"Oct–Dec 20": 0.08, "Jan–Mar 21": 0.69, "Apr–Jun 21": 0.22}
+3 Argentina_DUP1_farm22_field215_soybean_2024@r52c-15 gain +0.101 (rel. RMSE) better/worse 447/33 rho 0.24 picked 0.31 saved 0.70 picks per season {"Oct–Dec 23": 0.16, "Jan–Mar 24": 0.84, "Apr–Jun 24": 0.0}
+4 Argentina_DUP1_farm13_field111_soybean_2022@r55c102 gain +0.024 (rel. RMSE) better/worse 99/17 rho 0.36 picked 0.50 saved 0.39 picks per season {"Oct–Dec 21": 0.64, "Jan–Mar 22": 0.19, "Apr–Jun 22": 0.18}
+== biomassters (mixres_biomassters_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o10_n0_c4_seed0_766512f5) min_rho 0.3 max_white 0.1: 4 tiles scanned, 4 qualify, 4 with improved >= 2x worsened
+1 c2037b1f@r64c64  gain +0.173 (rel. RMSE) better/worse 453/182 rho 0.80 picked 0.24 saved 0.35 picks per season {"Sep–Nov": 0.0, "Dec–Feb": 0.0, "Mar–May": 0.44, "Jun–Aug": 0.56}
+2 ec3ae086@r128c64 gain +0.168 (rel. RMSE) better/worse 1138/402 rho 0.52 picked 0.55 saved 0.33 picks per season {"Sep–Nov": 0.07, "Dec–Feb": 0.0, "Mar–May": 0.24, "Jun–Aug": 0.69}
+3 bb956810@r64c128 gain +0.062 (rel. RMSE) better/worse 610/298 rho 0.92 picked 0.41 saved 0.32 picks per season {"Sep–Nov": 0.18, "Dec–Feb": 0.0, "Mar–May": 0.08, "Jun–Aug": 0.75}
+4 ef7f9325@r64c192 gain +0.053 (rel. RMSE) better/worse 580/274 rho 0.67 picked 0.57 saved 0.26 picks per season {"Sep–Nov": 0.0, "Dec–Feb": 0.73, "Mar–May": 0.0, "Jun–Aug": 0.27}
+== yieldsat_raw (mixres_yieldsat_raw_ps8_quadg-skip-qs0.5-qt0.5-hhone-crop-score-xhr-s1o50_n0_c4_seed0_ee60c595) min_rho 0.3 max_white 0.1: 4 tiles scanned, 2 qualify, 4 with improved >= 2x worsened
+1 Argentina_DUP1_farm22_field215_soybean_2024@r52c49 gain +0.118 (rel. RMSE) better/worse 557/7 rho 0.36 picked 0.59 saved 0.61 picks per season {"Oct–Dec 23": 0.35, "Jan–Mar 24": 0.65, "Apr–Jun 24": 0.0}
+2 Argentina_DUP1_farm37_field393_soybean_2021@r109c53 gain +0.105 (rel. RMSE) better/worse 766/146 rho 0.15 picked 0.56 saved 0.42 picks per season {"Oct–Dec 20": 0.08, "Jan–Mar 21": 0.69, "Apr–Jun 21": 0.22}
+3 Argentina_DUP1_farm22_field215_soybean_2024@r52c-15 gain +0.101 (rel. RMSE) better/worse 447/33 rho 0.24 picked 0.31 saved 0.70 picks per season {"Oct–Dec 23": 0.16, "Jan–Mar 24": 0.84, "Apr–Jun 24": 0.0}
+4 Argentina_DUP1_farm13_field111_soybean_2022@r55c102 gain +0.024 (rel. RMSE) better/worse 99/17 rho 0.36 picked 0.50 saved 0.39 picks per season {"Oct–Dec 21": 0.64, "Jan–Mar 22": 0.19, "Apr–Jun 22": 0.18}

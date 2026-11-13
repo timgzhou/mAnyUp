@@ -2,8 +2,8 @@
 runs drawn twice, in the style of exp.viz.shift_grid_tradeoff.
 
     python -m exp.viz.space_time_ablation
-      -> figures/patch_size_ablation.pdf            monthly composites only, a point per patch size
-      -> figures/temporal_resolution_ablation.pdf   16 px patches only, a point per input cadence
+      -> figures/paper/09_patch_size_ablation.pdf           monthly composites only, a point per patch size
+      -> figures/paper/10_temporal_resolution_ablation.pdf  16 px patches only, a point per input cadence
 """
 from pathlib import Path
 
@@ -89,7 +89,6 @@ def draw(by, out):
                columnspacing=1.6, handletextpad=0.5, bbox_to_anchor=(0.5, 0.0))
     fig.tight_layout(rect=(0, 0.075, 1, 1), w_pad=2.2)
     fig.savefig(out, facecolor=SURFACE)
-    fig.savefig(Path(out).with_suffix(".png"), dpi=110, facecolor=SURFACE)
     plt.close(fig)
     print(out)
 
@@ -138,7 +137,6 @@ def draw_single(out, by, fixed):
                handletextpad=0.5, bbox_to_anchor=(0.5, 0.0))
     fig.tight_layout(rect=(0, 0.075, 1, 1), w_pad=2.2)
     fig.savefig(out, facecolor=SURFACE)
-    fig.savefig(Path(out).with_suffix(".png"), dpi=110, facecolor=SURFACE)
     plt.close(fig)
     print(out)
 
@@ -147,8 +145,8 @@ def main():
     plt.rcParams.update({"pdf.fonttype": 42, "font.size": 10.5, "axes.edgecolor": MUTED,
                          "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED,
                          "text.color": INK})
-    draw_single("figures/patch_size_ablation.pdf", "P", "all")
-    draw_single("figures/temporal_resolution_ablation.pdf", "steps", 16)
+    draw_single("figures/paper/09_patch_size_ablation.pdf", "P", "all")
+    draw_single("figures/paper/10_temporal_resolution_ablation.pdf", "steps", 16)
 
 
 if __name__ == "__main__":
