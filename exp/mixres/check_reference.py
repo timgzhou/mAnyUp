@@ -26,11 +26,15 @@ from manyup.mixres.selectors import Context
 
 
 def translate(ref: dict) -> dict:
-    """Old reference -> the current code's config keys and state-dict keys (identity so far)."""
+    """Old reference -> the current code's config keys and state-dict keys.
+    cleanup (2026-11-13): the threshold state no longer keeps the time-entropy table tab_t."""
+    ref["selector"] = [{k: v for k, v in sd.items() if k != "tab_t"} for sd in ref["selector"]]
     return ref
 
 
 def same_windows(a, b) -> bool:
+    """The same non-empty plan groups (the model drops empty groups before encoding)."""
+    a, b = [p for p in a if len(p["b"])], [p for p in b if len(p["b"])]
     return len(a) == len(b) and all(
         x["patch"] == y["patch"] and all(torch.equal(x[k], y[k]) for k in ("b", "t", "y", "x",
                                                                           "py", "px"))
@@ -66,8 +70,11 @@ def check(path: Path, batches, atol: float, loss_tol: float) -> list[str]:
         if not same_windows(plan_tensors(s.plan), r["windows"]):
             bad.append(f"batch {i} windows differ ({nc} vs {r['crops']} crops)")
     c = measure_compute(model, sel, gb, len(gb))
-    if c["gmacs"] != ref["compute"]["gmacs"]:
-        bad.append(f"gmacs {c['gmacs']} != {ref['compute']['gmacs']}")
+    # GMACs may only drop, by < 0.5%: the cleanup removed selector work nothing read (2026-11-13:
+    # the regression selectors' doubled season maps; 2.358 -> 2.355 on BioMassters S16+S8)
+    g, g0 = c["gmacs"], ref["compute"]["gmacs"]
+    if not (g0 * 0.995 <= g <= g0):
+        bad.append(f"gmacs {g} vs {g0}")
     if cfg.train.stage1_epochs:
         set_attn(model, cfg.train.stage1_attn)
         for sc in ("label", "random"):

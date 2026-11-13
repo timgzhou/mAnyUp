@@ -1,12 +1,10 @@
-"""Fine-tune a mixed-resolution OlmoEarth model with a crop selector (manyup.mixres).
+"""Train a MiSTR model, a fixed-resolution model or a baseline (manyup.mixres).
 
-    python -u -m exp.mixres.train task=pastis select.scorer=entropy select.allocator=halves \\
-        select.keep=all select.n=8 train.init_ckpt=<location oracle> train.max_hours=2.5
-    python -u -m exp.mixres.train --config run.json train.seed=1
+    python -u -m exp.mixres.train --config run.json train.seed=1 train.max_hours=2.5
 
-Each step: the selector reads the batch (and the model's own uniform pass) and returns a plan;
-the model encodes the season tokens with the plan's crops; loss = task loss + the selector's
-auxiliary loss. Resumable per epoch (checkpoints/<name>_state.pt; train.max_hours for chains
+Each step: the selector reads the batch (and the model's own coarse pass) and returns a plan;
+the model encodes the coarse tokens with the plan's windows; loss = the task loss. Resumable
+per epoch (checkpoints/<name>_state.pt; train.max_hours for chains
 of short jobs). The best-val epoch is tested -> checkpoints/<name>.pt (config + weights) and a
 row of results/<task>/mixres.csv. Training schedule as exp.upsamplers.finetune_inject: a warm
 start trains its loaded weights at lr x 0.1 and new modules at lr; a cold start freezes the
@@ -24,7 +22,6 @@ from dataclasses import replace  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import torch  # noqa: E402
-import torch.nn.functional as F  # noqa: E402
 from torch import nn  # noqa: E402
 from torch.optim.lr_scheduler import ReduceLROnPlateau  # noqa: E402
 
@@ -36,46 +33,24 @@ from manyup.mixres import load_legacy  # noqa: E402
 from manyup.mixres.baselines import build_model, build_selector_for  # noqa: E402
 from manyup.mixres.config import RunConfig, apply_overrides, from_dict  # noqa: E402
 from manyup.mixres.data import loader  # noqa: E402
-from manyup.mixres.selectors import (Context, Quadrant, SeasonTemperature,  # noqa: E402
-                                     build_selector, season_maps)
+from manyup.mixres.selectors import Context, WindowSelector, build_selector  # noqa: E402
 
 
 def n_crops(plan) -> int:
     return sum(len(p) for p in plan) if isinstance(plan, list) else len(plan)
 
 
-def step(model, selector, batch, season_loss: float = 0.0, detach: bool = False,
-         lr_loss: float = 0.0, loss_fn=None):
-    """One batch -> (logits, auxiliary loss or None, crops). season_loss: + that weight x the
-    cross-entropy of every used season token's own map (training only). lr_loss: + that weight
-    x loss_fn of the season tokens' crop-free output (training only)."""
+def step(model, selector, batch):
+    """One batch -> (logits, auxiliary loss or None, crops)."""
     ctx = Context.from_batch(model, batch)
     sel = selector(ctx)
     reuse = (model.reuses_pass                                     # inference: embed once
              or (not model.training and not torch.is_grad_enabled()))
     if reuse and ctx.seasons is not None and n_crops(sel.plan) == 0:
-        return ctx.out0.logits, sel.aux, 0      # no crops: the crop-free pass IS the output
+        return ctx.out0.logits, sel.aux, 0      # no windows: the coarse pass IS the output
     out = model(batch.ms, batch.ss, batch.season, batch.present, sel.plan, sel.logw,
                 batch.dates, ctx.seasons if reuse else None, ctx.lr_enc if reuse else None)
-    aux = sel.aux
-    if model.exit is not None and model.training:      # the exit head tracks the full pass
-        ex = model.exit_loss(batch.ms, batch.ss, batch.season, batch.present)
-        aux = ex if aux is None else aux + ex
-    if lr_loss and model.training:
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            lo = model.decode(out.lr_F, out.lr_F.new_zeros(0, out.lr_F.shape[-1]), [],
-                              batch.season.cuda(), batch.present.cuda())
-        ll = lr_loss * loss_fn(lo.float(), batch.target.cuda())
-        aux = ll if aux is None else aux + ll
-    if season_loss and model.training:
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            m = season_maps(model, out.lr_F.detach() if detach else out.lr_F)   # (B NS, C, 64, 64)
-        t = batch.target.cuda().long().repeat_interleave(ctx.NS, 0)
-        ce = F.cross_entropy(m.float(), t, ignore_index=-1, reduction="none")
-        ok = (t != -1) & ctx.used.flatten()[:, None, None]
-        sl = season_loss * ce[ok].mean()
-        aux = sl if aux is None else aux + sl
-    return out.logits, aux, n_crops(sel.plan)
+    return out.logits, sel.aux, n_crops(sel.plan)
 
 
 @torch.no_grad()
@@ -94,35 +69,12 @@ def evaluate(model, selector, task, dl, limit=0):
 
 
 @torch.no_grad()
-def fit_temperatures(model, selector, dl, limit=0):
-    """select.entropy_T_fit=val: fit every offline SeasonTemperature of the selector by NLL on
-    the val split's season maps (the model's crop-free pass), before the epoch's val score."""
-    temps = [m for m in selector.modules() if isinstance(m, SeasonTemperature) and not m.online]
-    if not temps:
-        return
-    model.eval()
-    maps = []
-    for i, batch in enumerate(dl):
-        if limit and i >= limit:
-            break
-        ctx = Context.from_batch(model, batch)
-        lr_F = ctx.out0.lr_F
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            m = season_maps(model, lr_F)
-        maps.append((m.view(ctx.B, ctx.NS, *m.shape[1:]).half(), batch.target.cuda(), ctx.used))
-    for t in temps:
-        t.fit(maps)
-    print(f"   season T (val fit): {[round(v, 3) for v in temps[0].logT.exp().tolist()]}",
-          flush=True)
-
-
-@torch.no_grad()
 def val_threshold(model, selector, dl, limit=0) -> bool:
-    """A global-mode Quadrant: replace its spatial threshold table (the training batches' EMA)
-    by the val split's quantiles of the same uncertainty, so the test set gets ~q_s of its
-    windows (the model is more certain on its training set: the training table sits low and
-    over-crops held-out tiles; exp.mixres.threshold_split). -> whether it applied."""
-    if not isinstance(selector, Quadrant) or selector.cfg.mode != "global":
+    """The window selector (where uncertainty): replace its threshold table (the training
+    batches' EMA) by the val split's quantiles of the same uncertainty, so the test set gets ~q
+    of its windows (the model is more certain on its training set: the training table sits low
+    and over-crops held-out tiles). -> whether it applied."""
+    if not isinstance(selector, WindowSelector) or selector.cfg.where != "uncertainty":
         return False
     model.eval()
     u = []
@@ -135,12 +87,12 @@ def val_threshold(model, selector, dl, limit=0) -> bool:
     u = u[torch.randperm(len(u))[:4_000_000]]
     lv = torch.linspace(0, 1, selector.state.LEVELS)
     selector.state.tab_s.copy_(torch.quantile(u, lv).to(selector.state.tab_s.device))
-    if getattr(selector, "budget", False):    # the season budget's table, under the new tab_s
+    if selector.extra:          # the extra steps' table, under the new tab_s
         v, ratios = [], []
         for i, batch in enumerate(dl):
             if limit and i >= limit:
                 break
-            x, ratio = selector.budget_values(Context.from_batch(model, batch))
+            x, ratio = selector.extra_values(Context.from_batch(model, batch))
             v.append(x.cpu())
             ratios.append(ratio)
         v = torch.cat(v)
@@ -191,12 +143,10 @@ def set_attn(model, attn: str):
 
 
 def oracle_selector(cfg: RunConfig, model, example):
-    """The selector schedule's stage 1: the location oracle (the legacy oracle_L0_k*_loc runs)
-    at stage1_n windows of the crop grid, every present month (train.stage1_scorer random: the
-    same windows drawn at random)."""
+    """The warm-up stage's selector: the location oracle at stage1_n windows of the crop
+    lattice, every present month (train.stage1_scorer random: the same windows at random)."""
     s = replace(cfg.select, scorer=cfg.train.stage1_scorer, allocator="top", n=cfg.train.stage1_n,
-                loc_stride=cfg.select.crop_px, quadrant=None, time_scorer=None,
-                time_allocator=None, residual=None, level2=None, route_alpha=None)
+                loc_stride=cfg.select.crop_px, quadrant=None)
     return build_selector(s, model, example)
 
 
@@ -217,12 +167,6 @@ def run(cfg: RunConfig) -> dict:
         print(f"warm start from {tc.init_ckpt} (unused keys: {len(unused)})")
         if not cfg.model.hr_type:   # a checkpoint trained with the crop embedding: dropped here
             model.mix.hr_type.data.zero_()
-    if tc.init_exit:
-        f, key = tc.init_exit.rsplit(":", 1)
-        sd = torch.load(f"checkpoints/{f}.pt", map_location="cpu", weights_only=False)
-        model.exit.load_state_dict({k[len(key) + 1:]: v for k, v in sd.items()
-                                    if k.startswith(key + ".")})
-        print(f"exit head from {tc.init_exit}")
     bs = tc.batch_size or task.batch_size[16]
     dates = cfg.select.level2 is not None and cfg.select.level2.source == "dates"
     if tc.gpu_data and dates:
@@ -240,10 +184,6 @@ def run(cfg: RunConfig) -> dict:
     example = (b0.ms, b0.ss)
     selector = build_selector_for(task, cfg, model, example)
     nets = nn.ModuleList(selector.modules())
-    if tc.init_selector:
-        nets.load_state_dict(torch.load(f"checkpoints/{tc.init_selector}.pt", map_location="cpu",
-                                        weights_only=False)["selector"])
-        print(f"selector networks from {tc.init_selector}")
     print(f"run {name}\n  {json.dumps(cfg.to_dict())}", flush=True)
 
     better = task.meter().higher_is_better
@@ -251,9 +191,7 @@ def run(cfg: RunConfig) -> dict:
         model.requires_grad_(False)
         if tc.epochs and not len(nets):
             raise ValueError("train.freeze_model with epochs > 0: the selector has nothing to train")
-    S1 = tc.stage1_epochs           # selector schedule: epochs [0, S1) the location oracle
-    if cfg.model.second_pass and not S1:
-        raise ValueError("model.second_pass: needs train.stage1_epochs (it starts at stage 2)")
+    S1 = tc.stage1_epochs           # warm-up: epochs [0, S1) the location oracle
     oracle = oracle_selector(cfg, model, example) if S1 else None
     stage_attn = lambda e: tc.stage1_attn if e < S1 else cfg.model.attn       # noqa: E731
 
@@ -264,15 +202,11 @@ def run(cfg: RunConfig) -> dict:
         elif warm:          # loaded weights at the fine-tune rate, new modules at the full rate
             own = [p for k, p in model.named_parameters()   # a baseline's new modules
                    if model.new_modules and k.startswith(model.new_modules)]
-            head = ([p for k, p in model.named_parameters() if k.startswith(("head.", "readout."))]
-                    if tc.head_lr else [])
-            ids = {id(p) for p in own + head}
+            ids = {id(p) for p in own}
             groups = [{"params": [p for p in model.parameters() if id(p) not in ids],
                        "lr": tc.lr * UNFREEZE_LR_FACTOR}]
             if own or any(True for _ in nets.parameters()):
                 groups.append({"params": own + list(nets.parameters()), "lr": tc.lr})
-            if head:
-                groups.append({"params": head, "lr": tc.head_lr})
             opt = torch.optim.AdamW(groups)
         else:
             opt = torch.optim.AdamW(list(model.parameters()) + list(nets.parameters()),
@@ -285,7 +219,6 @@ def run(cfg: RunConfig) -> dict:
                      else math.ceil(FREEZE_EPOCH_FRACTION * (S1 or tc.epochs)))
     loss_fn = task.loss().cuda()
     backbone = model.mix.encoder
-    res = cfg.select.residual
 
     def state():
         return {"model": model.state_dict(), "selector": nets.state_dict()}
@@ -313,8 +246,6 @@ def run(cfg: RunConfig) -> dict:
             print(f"STOPPED before epoch {epoch + 1} (train.max_hours); rerun to resume")
             return {}
         if S1 and epoch == S1:      # stage 2: the configured selector, a warm restart
-            if cfg.model.second_pass:
-                model.mix.sync_second_pass()
             opt, sched = make_opt(True)
             set_attn(model, cfg.model.attn)
             print(f"epoch {epoch + 1}: stage 2 (selector {cfg.select.scorer}"
@@ -325,15 +256,6 @@ def run(cfg: RunConfig) -> dict:
         torch.manual_seed(tc.seed + epoch)
         tuning = epoch >= freeze_epochs and not tc.freeze_model
         backbone.requires_grad_(tuning)
-        if res is not None and res.train == "both":      # the oracle weight 1 -> 0
-            selector.scorer.lam = max(0.0, 1.0 - epoch / max(1, round(res.decay * tc.epochs)))
-        if tc.oracle_mix:           # the oracle's share of the picks, p -> 0 (or constant)
-            span = round(tc.oracle_anneal * tc.epochs)
-            selector.oracle_unit = tc.oracle_mix
-            selector.oracle_p = (tc.oracle_p * max(0.0, 1.0 - epoch / span) if span
-                                 else tc.oracle_p)
-            print(f"epoch {epoch + 1}: oracle mix {tc.oracle_mix} p {selector.oracle_p:.3f}",
-                  flush=True)
         if epoch == freeze_epochs and not tc.init_ckpt:  # (never under head_only)
             for g in opt.param_groups:
                 g["lr"] = tc.lr * UNFREEZE_LR_FACTOR
@@ -352,8 +274,7 @@ def run(cfg: RunConfig) -> dict:
                     raise ValueError("train.freeze_model: the selector gives no training loss")
                 loss, aux, nc = sel.aux, sel.aux, n_crops(sel.plan)
             else:
-                logits, aux, nc = step(model, active, batch, tc.season_loss, tc.season_loss_detach,
-                                       tc.lr_loss if epoch >= S1 else 0.0, loss_fn)
+                logits, aux, nc = step(model, active, batch)
                 loss = loss_fn(logits, target)
                 if aux is not None:
                     loss = loss + aux
@@ -364,13 +285,10 @@ def run(cfg: RunConfig) -> dict:
             crops, samples = crops + nc, samples + target.shape[0]
             if i % 100 == 0:
                 extra = "" if aux is None else f" | selector aux loss {aux.item():.4f}"
-                flip = getattr(active.scorer, "last_flip", None)
-                extra += "" if flip is None else f" | flipped {flip:.1%} of locations"
                 q = getattr(active, "last", None)
                 extra += "" if not q else " | " + " ".join(f"{k} {v:.3f}" for k, v in q.items())
                 print(f"  step {i}/{len(dl['train'])} loss {loss.item():.4f}{extra}", flush=True)
         train_s = time.time() - e0
-        fit_temperatures(model, active, dl["val"], tc.limit_batches)
         val, _ = evaluate(model, active, task, dl["val"], tc.limit_batches)
         sched.step(val["primary"])
         print(f"epoch {epoch + 1}/{tc.epochs} | {samples / train_s:.1f} samples/s "
@@ -418,7 +336,7 @@ def run(cfg: RunConfig) -> dict:
                   **{f"val_{k}": round(v, 5) for k, v in best_val.items()},
                   **{f"test_{k}": round(v, 5) for k, v in test.items()}})
     if tc.eval_budgets:     # the same model at other budgets: thresholds refit on val each
-        if not isinstance(selector, Quadrant):
+        if not isinstance(selector, WindowSelector):
             raise ValueError("train.eval_budgets: select.quadrant only")
         q0 = selector.cfg
         for b in tc.eval_budgets.split(","):

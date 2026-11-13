@@ -100,6 +100,10 @@ class QuadrantConfig:
     # (e.g. "0.125,0.25,0.5" / "0,0.2,0.4") per batch; "" = off
     q_s_set: str = ""
     tx_set: str = ""
+    # the window selector's signals (selectors.WindowSelector): where uncertainty | random |
+    # grid | oracle, when attention | entropy | oracle | random | all
+    where: str = "uncertainty"
+    when: str = "attention"
 
 
 @dataclass
@@ -308,179 +312,87 @@ class RunConfig:
                 f"_seed{self.train.seed}_{h}")
 
     def check(self, task_kind: str):
-        """Raise on a composition that cannot run."""
-        s = self.select
+        """Raise on a composition that cannot run. What runs (the rest is archived at the git tag
+        pre-mistr-cleanup): a fixed-resolution model; a baseline; MiSTR with the window
+        selector (select.quadrant), optionally after the warm-up stage (train.stage1_*)."""
+        s, m, t = self.select, self.model, self.train
+        dead_model = {"inject_layer": 0, "date_tokens": False, "independent_steps": False,
+                      "season_heads": 0, "exit_layer": 0, "crop_time": "slot",
+                      "time_step": "slot", "second_pass": False, "detach_lr": False,
+                      "one_pass": False}
+        dead_train = {"init_selector": "", "init_exit": "", "lr_loss": 0.0, "head_lr": 0.0,
+                      "season_loss": 0.0, "season_loss_detach": False, "oracle_mix": ""}
+        dead_select = {"residual": None, "level2": None, "time_scorer": None,
+                       "time_allocator": None, "route_alpha": None, "entropy_T": False}
+        for sec, dead in ((m, dead_model), (t, dead_train), (s, dead_select)):
+            off = {k: getattr(sec, k) for k, v in dead.items() if getattr(sec, k) != v}
+            if off:
+                raise ValueError(f"archived options set (git tag pre-mistr-cleanup): {off}")
+        if m.attn not in ("joint", "cross", "cross_hr"):
+            raise ValueError(f"model.attn {m.attn!r}: joint | cross | cross_hr")
         if self.fixed:
-            t = self.train
-            if (self.baseline is not None or t.stage1_epochs or t.init_selector or t.freeze_model
-                    or t.lr_loss or t.head_lr or t.season_loss or self.model.inject_layer
-                    or self.model.exit_layer or self.model.season_heads or self.model.second_pass):
-                raise ValueError("fixed: no baseline, stage 1, selector or crop-pass options")
+            if self.baseline is not None or t.stage1_epochs or t.freeze_model:
+                raise ValueError("fixed: no baseline, warm-up stage or frozen model")
             return
-        if self.model.month_tokens:
-            raise ValueError("model.month_tokens: only with fixed (the monthly baselines: "
-                             "baseline.tokens=months)")
-        if self.model.coarse_head and (s.level2 or s.residual or self.baseline is not None):
-            raise ValueError("model.coarse_head: not with select.level2 / residual / baseline "
-                             "(they assume the 16 px head)")
+        if m.month_tokens and self.baseline is None:
+            raise ValueError("model.month_tokens: fixed models only (baselines: baseline.tokens)")
         if self.baseline is not None:
             b = self.baseline
+            if m.coarse_head:
+                raise ValueError("baseline: the 16 px head (model.coarse_head off)")
             if (b.method not in ("upsample", "tldr", "apt") or b.tokens not in ("seasons", "months")
                     or b.upsampler not in ("bilinear", "anyup", "upa")
                     or b.space not in ("features", "predictions")
                     or (b.space == "predictions" and b.upsampler == "anyup")
-                    or s.quadrant or s.level2 or s.residual or s.time_allocator
-                    or self.model.attn != "joint" or self.model.inject_layer):
-                raise ValueError(f"baseline {b}: no selector options, attn joint, inject_layer 0")
-            if not self.train.init_ckpt:
+                    or s.quadrant or m.attn != "joint"):
+                raise ValueError(f"baseline {b}: no selector options, attn joint")
+            if not t.init_ckpt:
                 raise ValueError("baseline: train.init_ckpt, the fixed-resolution model it starts from")
-            if self.train.compute_split not in ("val", "test"):
-                raise ValueError(f"train.compute_split {self.train.compute_split!r}: val | test")
+            if t.compute_split not in ("val", "test"):
+                raise ValueError(f"train.compute_split {t.compute_split!r}: val | test")
             if ((b.method == "tldr" or b.space == "predictions")
-                    and (self.train.epochs or not self.train.freeze_model)):
+                    and (t.epochs or not t.freeze_model)):
                 raise ValueError("training-free baseline: train.epochs=0 train.freeze_model=1")
-            if b.method == "apt" and 2 * s.crop_px != self.model.lr_patch:
+            if b.method == "apt" and 2 * s.crop_px != m.lr_patch:
                 raise ValueError("baseline apt: select.crop_px = model.lr_patch / 2 (two scales)")
             return
-        cp = self.model.crop_patch
-        if cp and (cp >= s.crop_px or s.crop_px % cp or s.level2):
-            raise ValueError("model.crop_patch: a divisor of select.crop_px, finer, no level2")
-        if self.model.attn not in ("joint", "cross", "cross_hr"):
-            raise ValueError(f"model.attn {self.model.attn!r}: joint | cross | cross_hr")
-        t = self.train
+        q = s.quadrant
+        if q is None:
+            raise ValueError("MiSTR: select.quadrant (the window selector); the scorer / "
+                             "allocator selectors are archived (git tag pre-mistr-cleanup)")
+        final = {"mode": "global", "lowspace": "skip", "random": False, "hs_ht": "one",
+                 "hs_lt": "one", "space": "crop", "rank": "score", "offgrid": False,
+                 "unc": "entropy", "time_thr": 0.0, "time_rank": "space", "joint": 0.0,
+                 "q_s_lo": 0.0, "q_s_hi": 0.0, "tx_hi": 0.0}
+        off = {k: getattr(q, k) for k, v in final.items() if getattr(q, k) != v}
+        if off:
+            raise ValueError(f"select.quadrant: archived options set (git tag "
+                             f"pre-mistr-cleanup): {off}")
+        if q.where not in ("uncertainty", "random", "grid", "oracle") or q.when not in (
+                "attention", "entropy", "oracle", "random", "all"):
+            raise ValueError(f"select.quadrant where {q.where!r} / when {q.when!r}")
+        if q.when == "entropy" and task_kind != "classification":
+            raise ValueError("select.quadrant.when entropy: classification tasks only")
+        if (q.time_extra or q.tx_set) and q.when != "attention":
+            raise ValueError("select.quadrant.time_extra / tx_set: with when attention")
+        qset = [float(v) for v in q.q_s_set.split(",") if v]
+        tset = [float(v) for v in q.tx_set.split(",") if v]
+        if (not 0 < q.q_s <= 1 or q.time_extra < 0 or not all(0 < v <= 1 for v in qset)
+                or (tset and min(tset) < 0)):
+            raise ValueError("select.quadrant q_s / q_s_set in (0, 1], time_extra / tx_set >= 0")
+        cp = m.crop_patch
+        if cp and (cp >= s.crop_px or s.crop_px % cp):
+            raise ValueError("model.crop_patch: a divisor of select.crop_px, finer")
+        if (cp or s.crop_px) >= m.lr_patch:
+            raise ValueError("select.crop_px must be finer than model.lr_patch")
         if t.stage1_scorer not in ("label", "random"):
             raise ValueError(f"train.stage1_scorer {t.stage1_scorer!r}: label | random")
-        if (t.lr_loss or t.head_lr or self.model.detach_lr) and not t.stage1_epochs:
-            raise ValueError("train.lr_loss, train.head_lr, model.detach_lr: stage 2 options")
-        if self.model.detach_lr and not t.lr_loss:
-            raise ValueError("model.detach_lr: needs train.lr_loss (the season tokens' only loss)")
         if t.stage1_epochs and not (0 < t.stage1_epochs < t.epochs and t.stage1_n > 0
                                     and t.stage1_attn in ("joint", "cross", "cross_hr")
                                     and not t.init_ckpt and not t.freeze_model):
             raise ValueError("train.stage1_epochs: < epochs, stage1_n > 0, no init_ckpt / freeze")
-        if t.oracle_mix and not (t.oracle_mix in ("batch", "crop") and s.quadrant is not None
-                                 and not t.stage1_epochs and not t.freeze_model
-                                 and 0 < t.oracle_p <= 1 and 0 <= t.oracle_anneal <= 1):
-            raise ValueError("train.oracle_mix batch | crop: select.quadrant, no stage1 / freeze, "
-                             "oracle_p in (0, 1], oracle_anneal in [0, 1]")
-        if s.quadrant is not None:
-            q = s.quadrant
-            if (q.mode not in ("sample", "global") or q.lowspace not in ("skip", "lr_all")
-                    or q.hs_ht not in ("all", "one", "half")
-                    or q.hs_lt not in ("all", "one", "half")
-                    or q.space not in ("cell", "crop") or q.rank not in ("weight", "score", "oracle")
-                    or q.unc not in ("entropy", "msr")
-                    or not (0 <= q.q_s <= 1 and 0 <= q.q_t <= 1)):
-                raise ValueError(f"select.quadrant {q}")
-            if q.q_s_lo and (q.random or not 0 < q.q_s_lo < q.q_s_hi <= 1):
-                raise ValueError("select.quadrant q_s_lo: 0 < q_s_lo < q_s_hi <= 1, not random")
-            qset = [float(v) for v in q.q_s_set.split(",") if v]
-            tset = [float(v) for v in q.tx_set.split(",") if v]
-            if (qset and (q.random or q.q_s_lo or not all(0 < v <= 1 for v in qset))
-                    or tset and (q.tx_hi or q.joint or min(tset) < 0)):
-                raise ValueError("select.quadrant q_s_set in (0, 1], not with random / q_s_lo; "
-                                 "tx_set >= 0, not with tx_hi / joint")
-            if q.tx_hi < 0 or (q.tx_hi and q.joint):
-                raise ValueError("select.quadrant tx_hi >= 0, not with joint")
-            if s.time_allocator is not None or s.level2 or s.residual:
-                raise ValueError("select.quadrant: no time_allocator / level2 / residual")
-            if (self.model.crop_patch or s.crop_px) >= self.model.lr_patch:
-                raise ValueError("select.quadrant: crop_px must be finer than model.lr_patch")
-        if s.scorer not in SCORERS or s.allocator not in ALLOCATORS:
-            raise ValueError(f"scorer {s.scorer!r} / allocator {s.allocator!r}")
-        if s.time_scorer is not None and s.time_allocator is None:
-            raise ValueError("select.time_scorer without select.time_allocator")
-        if s.time_allocator is not None:
-            ts = s.time_scorer or "none"
-            if s.allocator != "top":
-                raise ValueError("space then time: the spatial allocator must be top")
-            if ts not in SCORERS or s.time_allocator not in ("every_location",
-                                                                         "month_grid"):
-                raise ValueError(f"time_scorer {ts!r} / time_allocator "
-                                 f"{s.time_allocator!r}: every_location | month_grid")
-            if s.time_allocator == "every_location" and s.keep not in KEEPS["every_location"]:
-                raise ValueError(f"time_allocator every_location: keep in "
-                                 f"{KEEPS['every_location']}, not {s.keep!r}")
-            if s.time_allocator == "month_grid" and ts != "none":
-                raise ValueError("time_allocator month_grid reads no scores: time_scorer=none")
-            miss = ALLOC_IN[s.time_allocator] - SCORER_OUT[ts]
-            if miss:
-                raise ValueError(f"time_allocator {s.time_allocator} needs {sorted(miss)} scores; "
-                                 f"time_scorer {ts} gives "
-                                 f"{sorted(SCORER_OUT[ts])}")
-            if ts in CLASSIFICATION_ONLY and task_kind != "classification":
-                raise ValueError(f"time_scorer {ts}: classification tasks only")
-            if ts in ("residual", "entropy_sign") or s.scorer == "season_residual":
-                raise ValueError("space then time: a residual scores time (season_residual)")
-        if s.allocator in KEEPS and s.keep not in KEEPS[s.allocator]:
-            raise ValueError(f"allocator {s.allocator}: keep in {KEEPS[s.allocator]}, not {s.keep!r}")
-        if s.season_order not in ("low", "high"):
-            raise ValueError(f"select.season_order {s.season_order!r}: low | high")
-        if s.season_order == "high" and "every_location" not in (s.allocator, s.time_allocator):
-            raise ValueError("select.season_order=high: allocator every_location only")
-        if s.allocator == "month_grid" and s.scorer != "none":
-            raise ValueError("allocator month_grid reads no scores: select.scorer=none")
-        missing = ALLOC_IN[s.allocator] - SCORER_OUT[s.scorer]
-        if missing:
-            raise ValueError(f"allocator {s.allocator} needs {sorted(missing)} scores; scorer "
-                             f"{s.scorer} gives {sorted(SCORER_OUT[s.scorer])}")
-        if (s.scorer in CLASSIFICATION_ONLY and task_kind != "classification"
-                and s.quadrant is None):    # the quadrant reads no scorer
-            raise ValueError(f"scorer {s.scorer}: classification tasks only")
-        if s.scorer == "grid" and s.loc_stride is not None:
-            raise ValueError("scorer grid: a lattice of centred windows; set select.loc_stride=none")
-        learned = ("residual", "season_residual", "lossup")
-        if (s.scorer in learned or s.time_scorer in learned) != (s.residual is not None):
-            raise ValueError("select.residual is set exactly when select.scorer = residual or "
-                             "season_residual")
-        if s.residual and s.residual.prior not in ("entropy", "none"):
-            raise ValueError(f"select.residual.prior {s.residual.prior!r}: entropy | none")
-        rs = "season_residual" in (s.scorer, s.time_scorer)
-        if s.residual and s.residual.prior != "entropy" and not (rs or s.scorer == "residual"):
-            raise ValueError("select.residual.prior=none: scorer residual / season_residual only")
-        if (s.residual and s.scorer == "residual" and s.residual.train != "oracle"
-                and s.time_allocator is not None):
-            raise ValueError("space then time with a spatial residual: residual.train=oracle")
-        r = s.residual
-        if r and not rs and (
-                (r.pix_enc, r.month_pool, r.hidden, r.depth, r.season_mix)
-                != ("linear", "mean", 64, 1, 0)):
-            raise ValueError("select.residual pix_enc / month_pool / hidden / depth / season_mix: "
-                             "scorer season_residual only")
-        if r and r.arch == "conv" and (r.pix_enc, r.month_pool) != ("linear", "mean"):
-            raise ValueError("select.residual.arch=conv reads no pixels: pix_enc / month_pool unused")
-        if s.route_alpha is not None and (
-                (s.scorer, s.allocator, s.time_scorer, s.time_allocator, s.crop_px, s.loc_stride)
-                != ("entropy", "top", "attention", "every_location", 8, 8)
-                or s.level2 or s.quadrant or s.residual or self.model.lr_patch != 16
-                or s.route_alpha < 1):
-            raise ValueError("select.route_alpha (>= 1): entropy + attention, ps8 windows at "
-                             "stride 8 (c8s8), lr_patch 16, nothing else")
-        if s.entropy_T_fit not in ("train", "val") or (s.entropy_T_fit != "train" and not s.entropy_T):
-            raise ValueError("select.entropy_T_fit train | val, with select.entropy_T")
-        if s.entropy_T and "entropy" not in (s.time_scorer or s.scorer, ):
-            raise ValueError("select.entropy_T: the season scorer must be entropy")
-        if self.train.season_loss_detach and not (self.model.season_heads and self.train.season_loss):
-            raise ValueError("train.season_loss_detach: needs model.season_heads and train.season_loss"
-                             " (with the shared head the loss would still move the readout's head)")
-        if (self.train.season_loss or self.model.season_heads) and task_kind != "classification":
-            raise ValueError("train.season_loss / model.season_heads: classification tasks only")
-        if self.train.freeze_model and not self.train.init_ckpt:
-            raise ValueError("train.freeze_model needs train.init_ckpt (the model to freeze)")
-        if "lossup" in (s.scorer, s.time_scorer):
-            if s.residual.arch not in ("stats", "bilinear", "manyup") or s.residual.train != "oracle":
-                raise ValueError("scorer lossup: residual.arch stats | bilinear | manyup, "
-                                 "residual.train oracle")
-        elif s.residual and s.residual.arch not in ("conv", "hr", "xattn", "xattn_conv"):
-            raise ValueError(f"select.residual.arch {s.residual.arch!r}")
-        if "lossup" in (s.scorer, s.time_scorer) and s.time_allocator is None and s.scorer != "lossup":
-            raise ValueError("time_scorer lossup: space then time only")
-        if s.level2 and s.level2.patch >= s.crop_px and s.level2.source == "months":
-            raise ValueError(f"level2 patch {s.level2.patch} not finer than crop_px {s.crop_px}")
-        if s.level2 and s.level2.patch > s.crop_px:
-            raise ValueError(f"level2 patch {s.level2.patch} larger than crop_px {s.crop_px}")
-        if (s.level2 is not None and s.level2.source == "dates") != self.model.date_tokens:
-            raise ValueError("model.date_tokens is set exactly when level2.source = dates")
+        if t.freeze_model:
+            raise ValueError("train.freeze_model: baselines only")
 
 
 # the config fields as of 2026-10-23: always hashed (run names of everything launched until then)
@@ -499,7 +411,8 @@ LATE_DEFAULTS = {"select.quadrant.hs_ht": "all", "select.quadrant.hs_lt": "one",
                  "select.quadrant.time_rank": "space", "select.quadrant.joint": 0.0,
                  "select.quadrant.q_s_lo": 0.0, "select.quadrant.q_s_hi": 0.0,
                  "select.quadrant.tx_hi": 0.0, "select.quadrant.q_s_set": "",
-                 "select.quadrant.tx_set": ""}
+                 "select.quadrant.tx_set": "", "select.quadrant.where": "uncertainty",
+                 "select.quadrant.when": "attention"}
 NOT_HASHED = {"train.num_workers", "train.max_hours", "train.limit_batches",
               "train.compute_batches", "train.compute_split", "train.eval_budgets",
               "train.gpu_data"}
