@@ -22,7 +22,7 @@ from dataclasses import replace
 import torch
 
 from exp.common.tasks import TASKS
-from exp.mistr.check_reference import translate
+from exp.mistr.check_reference import load_old, translate
 from exp.mistr.record_reference import OUT, to
 from exp.mistr.train import val_threshold
 from manyup.mistr.baselines import build_model
@@ -41,13 +41,13 @@ def windows(plan):
 
 @torch.no_grad()
 def check(task_name, arm, problems):
-    ref = translate(torch.load(OUT / f"{task_name}_{arm}.pt", weights_only=False))
+    ref = translate(load_old(OUT / f"{task_name}_{arm}.pt"))
     base = from_dict(RunConfig, ref["config"])
     task = TASKS[task_name]
     model = build_model(task, base).cuda()
     model.load_state_dict(ref["model"])
     model.eval()
-    b = to(torch.load(OUT / f"{task_name}_batches.pt", weights_only=False)[0], "cuda")
+    b = to(load_old(OUT / f"{task_name}_batches.pt")[0], "cuda")
     ctx = Context.from_batch(model, b)
     season = ctx.season
     valid = ctx.valid

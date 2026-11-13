@@ -29,6 +29,27 @@ from manyup.mistr.config import RunConfig, from_dict
 from manyup.mistr.selection import Context
 
 
+class _Renamed:
+    """A pickle module for torch.load that finds classes saved under the pre-rename module
+    paths (the reference batches pickle manyup.mixres.data.Batch)."""
+    import pickle as _p
+
+    MOVED = {"manyup.mixres.data": "manyup.mistr.data_cpu", "manyup.mixres.plan": "manyup.mistr.windows"}
+
+    class Unpickler(_p.Unpickler):
+        def find_class(self, module, name):
+            module = _Renamed.MOVED.get(module, module.replace("manyup.mixres", "manyup.mistr"))
+            return super().find_class(module, name)
+
+    load = _p.load
+    loads = _p.loads
+
+
+def load_old(path):
+    """torch.load of a file pickled by the pre-rename code."""
+    return torch.load(path, weights_only=False, pickle_module=_Renamed)
+
+
 def translate(ref: dict) -> dict:
     """Old reference -> the current code's config keys and state-dict keys.
     cleanup (2026-11-13): the threshold state no longer keeps the time-entropy table tab_t."""
@@ -47,7 +68,7 @@ def same_windows(a, b) -> bool:
 
 @torch.no_grad()
 def check(path: Path, batches, atol: float, loss_tol: float) -> list[str]:
-    ref = translate(torch.load(path, weights_only=False))
+    ref = translate(load_old(path))
     cfg = from_dict(RunConfig, ref["config"])
     task = TASKS[cfg.task]
     bad = []
@@ -111,7 +132,7 @@ def main():
     a = ap.parse_args()
     n_bad = 0
     for t in a.tasks:
-        batches = torch.load(OUT / f"{t}_batches.pt", weights_only=False)
+        batches = load_old(OUT / f"{t}_batches.pt")
         for arm in a.arms:
             bad = check(OUT / f"{t}_{arm}.pt", batches, a.atol, a.loss_tol)
             n_bad += bool(bad)
