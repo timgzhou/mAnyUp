@@ -4,7 +4,7 @@ fitted per test frame (~6 frames/s on an L40S, so the test set is split over job
 
     python -u -m exp.baselines.eval_upa --task biomassters --patch 8 --tokens seasons --shard 0/4
     python -u -m exp.baselines.eval_upa --task biomassters --patch 8 --tokens seasons --merge 4
-    -> a row of results/<task>/mixres.csv
+    -> a row of results/<task>/mistr.csv
 
 --merge also traces the cost (GMACs include the fit, gmacs_analytic is that part).
 """
@@ -29,9 +29,9 @@ from manyup.mistr.data_cpu import loader  # noqa: E402
 
 def best_bilinear(task, patch: int, tokens: str, seed: int) -> str:
     """The bilinear run (of the learning rates tried) with the best val metric."""
-    d = pd.read_csv(f"results/{task.name}/mixres.csv", low_memory=False)
+    d = pd.read_csv(f"results/{task.name}/mistr.csv", low_memory=False)
     d = d[d.run.astype(str).str.contains(
-        rf"^mixres_{task.name}_ps{patch}_upsample-{tokens}-bilinear-lp_.*_seed{seed}_")]
+        rf"^upsample_{task.name}_S{patch}T{tokens[:3]}-bilinear-lp_.*_seed{seed}_")]
     if not len(d):
         raise ValueError(f"no bilinear run for ps{patch} {tokens} seed {seed}: run it first")
     d = d.sort_values("val_primary", ascending=not task.meter().higher_is_better)
@@ -72,7 +72,7 @@ def main():
         test = meter.compute()
         with torch.no_grad():
             cost = measure_compute(model, selector, dl, 1)
-        _append(Path(f"results/{a.task}/mixres.csv"), {
+        _append(Path(f"results/{a.task}/mistr.csv"), {
             "job": os.environ.get("SLURM_JOB_ID", ""), "run": name, **flat(cfg.to_dict()),
             "batch_size": a.batch_size, "test_crops_per_sample": 0, **cost,
             **{f"test_{k}": round(v, 5) for k, v in test.items()}})

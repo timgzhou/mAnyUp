@@ -173,8 +173,6 @@ class RunConfig:
                              "baseline.tokens)")
         if self.baseline is not None:
             b = self.baseline
-            if m.coarse_head:
-                raise ValueError("baseline: the 16 px head (model.coarse_head off)")
             if (b.method not in ("upsample", "tldr", "apt") or b.tokens not in ("seasons", "months")
                     or b.upsampler not in ("bilinear", "anyup", "upa")
                     or b.space not in ("features", "predictions")

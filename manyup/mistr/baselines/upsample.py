@@ -5,7 +5,8 @@ bilinear as the control.
     tokens (B, S, h, w, D)   the fixed model's final tokens, seasons or months
     upsample                 each used step alone, guided by that step's own RGB composite, to
                              image resolution -> (B, S, D, P, P), as both papers do
-    readout                  per pixel: a = score(f) + log months; out = sum_s softmax_s(a) head(f)
+    readout                  per pixel: a = score(f) (+ log months: model.months_prior);
+                             out = sum_s softmax_s(a) head(f)
 
 The head is a new per-pixel linear map, both papers' protocol; the score is the fixed model's
 readout score. Guidance: per-frame 2-98 percentile stretch, not AnyUp's usual min-max (PASTIS's
@@ -101,7 +102,9 @@ class UpsampleModel(BaselineModel):
         if self.run_cfg.baseline.upsampler == "upa":
             add_macs(fit_macs(len(feats), P, D))
         up = self.upsampler.upsample_frames(feats, guide, (P, P)).permute(0, 2, 3, 1)
-        a = self.readout._score(up).float() + months[used].log()[:, None, None]  # (N, P, P)
+        a = self.readout._score(up).float()                                      # (N, P, P)
+        if self.cfg.months_prior:       # (the legacy fixed models' log-months prior)
+            a = a + months[used].log()[:, None, None]
         full = a.new_full((B, S, P, P), float("-inf"))
         full[used] = a
         z = self.pixel_head(up.float())                                          # (N, P, P, C)
