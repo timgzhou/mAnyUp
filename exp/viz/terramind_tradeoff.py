@@ -26,25 +26,34 @@ from matplotlib.ticker import LogLocator, NullFormatter  # noqa: E402
 from exp.viz import res_pairs_tradeoff as rp  # noqa: E402
 from exp.viz.datasets_tradeoff import FAM, PAIR_COL  # noqa: E402
 
+S4S2_COL = plt.get_cmap("Set2").colors[6]   # (S4+S2: not in fig 03; the palette's next colour)
+
 OUT = Path("figures/terramind_tradeoff.png")
 PAPER_OUT = Path("figures/paper/15_TerraMind-MiSTR.pdf")
 K, LABEL_PT = 1.0, None     # marker / line scale, point label size (the paper figure: smaller)
-NAME = re.compile(r"^(?P<kind>fixed|mistr)_pastis_S(?P<ps>\d+)T(?P<t>sea|mon)"
-                  r"(?:\+S(?P<cp>\d+)T(?P<ct>sea|mon)_q(?P<q>[\d.]+)_woracle50)?"
-                  r"_terramind_tiny_ep100_seed0_[0-9a-f]{8}$")
-PANELS = [("season series", "sea"), ("month series", "mon")]   # title, T of every token
+NAME = re.compile(r"^(?P<kind>fixed|mistr)_(?P<tk>[a-z_]+?)_S(?P<ps>\d+)T(?P<t>sea|mon)"
+                  r"(?:\+S(?P<cp>\d+)T(?P<ct>sea|mon)(?:-w(?P<w>\d+))?_q(?P<q>[\d.]+)_woracle\d+)?"
+                  r"_terramind_tiny_ep\d+_seed0_[0-9a-f]{8}$")
+PANELS = [   # task, title, T of every token, metric, lower is better
+    ("pastis", "PASTIS, season series", "sea", "mIoU", False),
+    ("pastis", "PASTIS, month series", "mon", "mIoU", False),
+    ("planteur", "PLANTEUR, season series", "sea", "mIoU", False),
+    ("biomassters", "BioMassters, season series", "sea", "RMSE", True),
+    ("yieldsat_raw", "YieldSAT, season series", "sea", "RMSE", True),
+]
 
 
-def load() -> pd.DataFrame:
-    d = pd.read_csv("results/pastis/mistr.csv").drop_duplicates("run", keep="last")
-    c = pd.read_csv("results/pastis/test_cost.csv").drop_duplicates("run", keep="last")
+def load(task) -> pd.DataFrame:
+    d = pd.read_csv(f"results/{task}/mistr.csv", low_memory=False).drop_duplicates("run", keep="last")
+    c = pd.read_csv(f"results/{task}/test_cost.csv").drop_duplicates("run", keep="last")
     d = d.merge(c[["run", "gmacs_test"]], on="run", how="left", suffixes=("_row", ""))
     d = pd.concat([d, d.run.str.extract(NAME)], axis=1).dropna(subset=["kind"])
     d["x"], d["ps"], d["q"] = d.gmacs_test, d.ps.astype(int), d.q.astype(float)
     return d[d.x.notna()]
 
 
-def panel(ax, d, title, t):
+def panel(ax, task, title, t, metric, lower):
+    d = load(task)
     f = d[(d.kind == "fixed") & (d.t == t)].sort_values("x")
     ls, mk, filled, label = FAM[t]
     ax.plot(f.x, f.test_primary, ls + mk, color=rp.INK, lw=1.2 * K, ms=7 * K, alpha=0.75,
@@ -55,9 +64,9 @@ def panel(ax, d, title, t):
                     textcoords="offset points", ha="left", va="top",
                     fontsize=LABEL_PT or 8.5, zorder=5)
     ours = d[(d.kind == "mistr") & (d.t == t) & (d.ct == t)]
-    for (ps, cp), g in ours.groupby(["ps", "cp"]):
+    for (ps, cp, w), g in ours.fillna({"w": ""}).groupby(["ps", "cp", "w"]):
         g = g.sort_values("q")
-        col = PAIR_COL.get((ps, f"c{cp}"), rp.INK)
+        col = PAIR_COL.get((ps, f"c{w}p{cp}" if w else f"c{cp}"), S4S2_COL)
         # (paper: lone stars, as fig 03)
         ax.plot(g.x, g.test_primary, "*" if LABEL_PT else "-*", color=col, lw=2.4 * K,
                 ms=13 * K, mec=col, mew=1.2 * K,
@@ -74,6 +83,9 @@ def panel(ax, d, title, t):
     ax.set_axisbelow(True)
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
+    if lower:
+        ax.invert_yaxis()
+    ax.set_ylabel(f"test {metric}" + (" (flipped)" if lower else "") + " $\\rightarrow$")
     ax.set_title(title, loc="left", fontweight="bold", fontsize=9 if LABEL_PT else 12)
     ax.set_xlabel("GMACs/sample" if LABEL_PT else "GMACs per sample, test (log scale)")
     ax.legend(loc="lower right", frameon=False, fontsize=7 if LABEL_PT else 9,
@@ -89,14 +101,11 @@ def paper():
                          "xtick.labelsize": 8, "ytick.labelsize": 8,
                          "font.family": ["Liberation Serif", "DejaVu Sans"],
                          "mathtext.fontset": "stix", "pdf.fonttype": 42}):
-        d = load()
-        fig, axes = plt.subplots(1, len(PANELS), figsize=(6.875, 2.9), facecolor=rp.SURFACE,
-                                 sharey=True)
+        fig, axes = plt.subplots(1, len(PANELS), figsize=(6.875, 2.9), facecolor=rp.SURFACE)
         for ax, spec in zip(axes, PANELS):
             ax.set_facecolor(rp.SURFACE)
-            panel(ax, d, *spec)
+            panel(ax, *spec)
             ax.margins(0.08)
-        axes[0].set_ylabel("PASTIS test mIoU $\\rightarrow$")
         fig.tight_layout(w_pad=1.5)
         fig.savefig(PAPER_OUT, facecolor=rp.SURFACE, bbox_inches="tight", pad_inches=0.02)
         plt.close(fig)
@@ -108,14 +117,12 @@ def main():
     if sys.argv[1:] == ["paper"]:
         return paper()
     plt.rcParams.update({"font.size": 10, "font.family": "DejaVu Sans"})
-    d = load()
-    fig, axes = plt.subplots(1, len(PANELS), figsize=(11, 5.2), facecolor=rp.SURFACE,
-                             sharey=True)
+    fig, axes = plt.subplots(1, len(PANELS), figsize=(5.2 * len(PANELS), 5.2),
+                             facecolor=rp.SURFACE)
     for ax, spec in zip(axes, PANELS):
         ax.set_facecolor(rp.SURFACE)
-        panel(ax, d, *spec)
-    axes[0].set_ylabel("PASTIS test mIoU")
-    fig.suptitle("MiSTR on TerraMind-1.0-tiny, space-only selection, PASTIS, 1 seed",
+        panel(ax, *spec)
+    fig.suptitle("MiSTR on TerraMind-1.0-tiny, space-only selection, 1 seed",
                  x=0.01, ha="left", fontweight="bold", fontsize=13)
     fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(OUT, dpi=150, facecolor=rp.SURFACE)
