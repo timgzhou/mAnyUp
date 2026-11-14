@@ -12,6 +12,7 @@ same figure.** Old plots get deleted, not kept.
 | `04_Baselines.pdf` | `python -m exp.viz.baselines_params side` |
 | `08_spatial_resolution_ablation.pdf` | `python -m exp.viz.shift_grid_tradeoff` |
 | `09_patch_size_ablation.pdf`, `10_temporal_resolution_ablation.pdf` | `python -m exp.viz.space_time_ablation` |
+| `15_TerraMind-MiSTR.pdf` (appendix: MiSTR on TerraMind, space-only; NOT yet in Overleaf) | `python -m exp.viz.terramind_tradeoff paper` |
 | `14_dataset-overview.pdf` (+ `datasets/dataset_table.{md,tex}`, `dataset_stats.json`) | `python -m exp.viz.paper.datasets` |
 | `07_MiSTR-sample.pdf` | `python -m exp.viz.paper.selector_figure` (tile 40304@r64c0; other tiles -> png) |
 | `05_GEOID.pdf` (one column, round O) | `python -m exp.viz.geoid_trackN tradeoff_col` (two-panel version: `tradeoff` -> geoidchange/01) |

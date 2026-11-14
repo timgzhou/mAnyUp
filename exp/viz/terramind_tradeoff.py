@@ -8,8 +8,11 @@ against the fixed-resolution TerraMind models of the same series only:
                     (model.coarse_time month, S16Tmon+S8Tmon / S8Tmon+S4Tmon) vs fixed S_pT_mon
                     (solid diamonds)
 
-    python -m exp.viz.terramind_tradeoff      -> figures/terramind_tradeoff.png
+    python -m exp.viz.terramind_tradeoff          -> figures/terramind_tradeoff.png
+    python -m exp.viz.terramind_tradeoff paper    -> figures/paper/15_TerraMind-MiSTR.pdf (the
+                                                     appendix figure: fig 03's fonts and sizes)
 """
+import sys
 import re
 from pathlib import Path
 
@@ -24,6 +27,8 @@ from exp.viz import res_pairs_tradeoff as rp  # noqa: E402
 from exp.viz.datasets_tradeoff import FAM, PAIR_COL  # noqa: E402
 
 OUT = Path("figures/terramind_tradeoff.png")
+PAPER_OUT = Path("figures/paper/15_TerraMind-MiSTR.pdf")
+K, LABEL_PT = 1.0, None     # marker / line scale, point label size (the paper figure: smaller)
 NAME = re.compile(r"^(?P<kind>fixed|mistr)_pastis_S(?P<ps>\d+)T(?P<t>sea|mon)"
                   r"(?:\+S(?P<cp>\d+)T(?P<ct>sea|mon)_q(?P<q>[\d.]+)_woracle50)?"
                   r"_terramind_tiny_ep100_seed0_[0-9a-f]{8}$")
@@ -42,35 +47,66 @@ def load() -> pd.DataFrame:
 def panel(ax, d, title, t):
     f = d[(d.kind == "fixed") & (d.t == t)].sort_values("x")
     ls, mk, filled, label = FAM[t]
-    ax.plot(f.x, f.test_primary, ls + mk, color=rp.INK, lw=1.2, ms=7, alpha=0.75,
-            mfc=rp.INK if filled else rp.SURFACE, mec=rp.INK, mew=1.4, zorder=3,
+    ax.plot(f.x, f.test_primary, ls + mk, color=rp.INK, lw=1.2 * K, ms=7 * K, alpha=0.75,
+            mfc=rp.INK if filled else rp.SURFACE, mec=rp.INK, mew=1.4 * K, zorder=3,
             label=label.replace("fixed resolution", "fixed TerraMind"))
     for _, r in f.iterrows():
-        ax.annotate(rf"$S_{{{r.ps}}}T_{{{t}}}$", (r.x, r.test_primary), xytext=(4, -4),
-                    textcoords="offset points", ha="left", va="top", fontsize=8.5, zorder=5)
+        ax.annotate(rf"$S_{{{r.ps}}}T_{{{t}}}$", (r.x, r.test_primary), xytext=(4 * K, -4 * K),
+                    textcoords="offset points", ha="left", va="top",
+                    fontsize=LABEL_PT or 8.5, zorder=5)
     ours = d[(d.kind == "mistr") & (d.t == t) & (d.ct == t)]
     for (ps, cp), g in ours.groupby(["ps", "cp"]):
-        g = g.sort_values("x")
+        g = g.sort_values("q")
         col = PAIR_COL.get((ps, f"c{cp}"), rp.INK)
-        ax.plot(g.x, g.test_primary, "-*", color=col, lw=2.4, ms=13, mec=col, mew=1.2,
+        # (paper: lone stars, as fig 03)
+        ax.plot(g.x, g.test_primary, "*" if LABEL_PT else "-*", color=col, lw=2.4 * K,
+                ms=13 * K, mec=col, mew=1.2 * K,
                 zorder=6, label=rf"MiSTR $S_{{{ps}}}T_{{{t}}}+S_{{{cp}}}T_{{{t}}}$")
-        for _, r in g.iterrows():
-            ax.annotate(f"q{r.q:g}", (r.x, r.test_primary), xytext=(-6, 4),
-                        textcoords="offset points", ha="right", fontsize=7.5, color=rp.MUTED,
+        for _, r in g.iterrows() if not LABEL_PT else ():
+            ax.annotate(f"q{r.q:g}", (r.x, r.test_primary), xytext=(-6 * K, 4 * K),
+                        textcoords="offset points", ha="right", fontsize=(LABEL_PT or 8.5) - 1,
+                        color=rp.MUTED,
                         zorder=7)
     ax.set_xscale("log")
     ax.xaxis.set_major_locator(LogLocator(base=10, numticks=12))
     ax.xaxis.set_minor_formatter(NullFormatter())
-    ax.grid(True, color=rp.GRID, lw=0.8)
+    ax.grid(True, color=rp.GRID, lw=0.8 * K)
     ax.set_axisbelow(True)
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
-    ax.set_title(title, loc="left", fontweight="bold", fontsize=12)
-    ax.set_xlabel("GMACs per sample, test (log scale)")
-    ax.legend(loc="lower right", frameon=False, fontsize=9)
+    ax.set_title(title, loc="left", fontweight="bold", fontsize=9 if LABEL_PT else 12)
+    ax.set_xlabel("GMACs/sample" if LABEL_PT else "GMACs per sample, test (log scale)")
+    ax.legend(loc="lower right", frameon=False, fontsize=7 if LABEL_PT else 9,
+              handlelength=2.2)
+
+
+def paper():
+    """The appendix figure, in fig 03's style (exp.viz.datasets_tradeoff.draw_paper): Times
+    text, STIX maths, TrueType fonts, CVPR text width, no title."""
+    global K, LABEL_PT
+    K, LABEL_PT = 0.55, 7.5
+    with plt.rc_context({"font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
+                         "xtick.labelsize": 8, "ytick.labelsize": 8,
+                         "font.family": ["Liberation Serif", "DejaVu Sans"],
+                         "mathtext.fontset": "stix", "pdf.fonttype": 42}):
+        d = load()
+        fig, axes = plt.subplots(1, len(PANELS), figsize=(6.875, 2.9), facecolor=rp.SURFACE,
+                                 sharey=True)
+        for ax, spec in zip(axes, PANELS):
+            ax.set_facecolor(rp.SURFACE)
+            panel(ax, d, *spec)
+            ax.margins(0.08)
+        axes[0].set_ylabel("PASTIS test mIoU $\\rightarrow$")
+        fig.tight_layout(w_pad=1.5)
+        fig.savefig(PAPER_OUT, facecolor=rp.SURFACE, bbox_inches="tight", pad_inches=0.02)
+        plt.close(fig)
+    K, LABEL_PT = 1.0, None
+    print(PAPER_OUT)
 
 
 def main():
+    if sys.argv[1:] == ["paper"]:
+        return paper()
     plt.rcParams.update({"font.size": 10, "font.family": "DejaVu Sans"})
     d = load()
     fig, axes = plt.subplots(1, len(PANELS), figsize=(11, 5.2), facecolor=rp.SURFACE,
