@@ -176,9 +176,8 @@ class RunConfig:
             return
         if m.crop_time not in ("month", "season"):
             raise ValueError(f"model.crop_time {m.crop_time!r}: month or season")
-        if m.coarse_time != "season" and self.baseline is None:
-            raise ValueError("model.coarse_time month: fixed models only (baselines: "
-                             "baseline.tokens)")
+        if m.coarse_time == "month" and m.crop_time != "month":
+            raise ValueError("model.coarse_time month: crops are the months' own (crop_time month)")
         if self.baseline is not None:
             b = self.baseline
             if (b.method not in ("upsample", "tldr", "apt") or b.tokens not in ("seasons", "months")

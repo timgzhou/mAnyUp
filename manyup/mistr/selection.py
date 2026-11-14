@@ -53,6 +53,9 @@ class CoarsePass:
         self.season, self.present = season.to(dev), present.to(dev)
         self.target = None if target is None else target.to(dev)
         self.B, self.T = self.present.shape
+        if model.cfg.coarse_time == "month":    # every month its own coarse step (MiSTR._inputs)
+            self.ss = self.ms
+            self.season = torch.arange(self.T, device=dev).expand(self.B, self.T).contiguous()
         self.NS = self.ss.timestamps.shape[1]
         self._out0 = None
 
