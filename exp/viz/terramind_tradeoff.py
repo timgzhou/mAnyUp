@@ -8,8 +8,9 @@ variant of how the per-image crops attend:
     all seasons     every season's coarse tokens (terramind_tiny_ctxall)
     joint           one sequence over all steps (terramind_tiny_joint): its own fixed S8 points
                     in ink, the per-step fixed models faded
-    space only      crops cut from the season composite (model.crop_time season, S16Tsea+S8Tsea /
-                    S8Tsea+S4Tsea), drawn once its runs land
+    space only      seasons: crops cut from the season composite (model.crop_time season,
+                    S16Tsea+S8Tsea / S8Tsea+S4Tsea); months: 12 monthly coarse steps, crops from
+                    the top-attended month (model.coarse_time month, S16Tmon+S8Tmon / S8Tmon+S4Tmon)
 
     python -m exp.viz.terramind_tradeoff      -> figures/terramind_tradeoff.png
 """
@@ -35,7 +36,8 @@ PANELS = [   # title, backbone, crop time
     ("+ neighbour season", "terramind_tiny_ctxnb", "mon"),
     ("all seasons", "terramind_tiny_ctxall", "mon"),
     ("joint attention", "terramind_tiny_joint", "mon"),
-    ("space only (seasonal crops)", "terramind_tiny", "sea"),
+    ("space only, season series", "terramind_tiny", "sea"),
+    ("space only, month series", "terramind_tiny", "mon", "mon"),
 ]
 
 
@@ -68,23 +70,23 @@ def draw_fixed(ax, d, bb, alpha):
                         va="bottom" if up else "top", fontsize=8.5, zorder=5)
 
 
-def panel(ax, d, title, bb, ct):
+def panel(ax, d, title, bb, ct, t="sea"):
     joint = bb.endswith("_joint")
     if joint:   # (its own fixed points in ink, the per-step curve faded behind them)
         draw_fixed(ax, d, "terramind_tiny", 0.25)
     draw_fixed(ax, d, bb if joint else "terramind_tiny", 0.75)
-    ref = d[(d.kind == "mistr") & (d.bb == "terramind_tiny") & (d.ct == "mon")]
-    if bb != "terramind_tiny" or ct != "mon":   # (round 1, own season, faded for reference)
+    ref = d[(d.kind == "mistr") & (d.bb == "terramind_tiny") & (d.ct == "mon") & (d.t == "sea")]
+    if bb != "terramind_tiny" or ct != "mon" or t != "sea":   # (round 1, own season, faded for reference)
         for (ps, cp), g in ref.groupby(["ps", "cp"]):
             g = g.sort_values("x")
             col = PAIR_COL.get((ps, f"c{cp}"), rp.INK)
             ax.plot(g.x, g.test_primary, "-*", color=col, lw=1.6, ms=10, alpha=0.3, zorder=4)
-    ours = d[(d.kind == "mistr") & (d.bb == bb) & (d.ct == ct)]
+    ours = d[(d.kind == "mistr") & (d.bb == bb) & (d.ct == ct) & (d.t == t)]
     for (ps, cp), g in ours.groupby(["ps", "cp"]):
         g = g.sort_values("x")
         col = PAIR_COL.get((ps, f"c{cp}"), rp.INK)
         ax.plot(g.x, g.test_primary, "-*", color=col, lw=2.4, ms=13, mec=col, mew=1.2,
-                zorder=6, label=rf"$S_{{{ps}}}T_{{sea}}+S_{{{cp}}}T_{{{ct}}}$")
+                zorder=6, label=rf"$S_{{{ps}}}T_{{{t}}}+S_{{{cp}}}T_{{{ct}}}$")
         for _, r in g.iterrows():
             ax.annotate(f"q{r.q:g}", (r.x, r.test_primary), xytext=(6, -2),
                         textcoords="offset points", fontsize=7.5, color=rp.MUTED, zorder=7)
