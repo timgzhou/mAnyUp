@@ -48,9 +48,13 @@ from torch import nn
 from manyup.encoders.prithvi import BASE_PS, resize_matrix
 
 ROOT = Path(__file__).resolve().parents[2] / "cache" / "pretrained"
-# name -> (folder, weights, dim, heads, per-step attention)
-MODELS = {"terramind_tiny": ("TerraMind-1.0-tiny", "TerraMind_v1_tiny.pt", 192, 3, True),
-          "terramind_tiny_joint": ("TerraMind-1.0-tiny", "TerraMind_v1_tiny.pt", 192, 3, False)}
+# name -> (folder, weights, dim, heads, per-step attention, one-way crop context:
+# OneWayEncoder.context)
+_TINY = ("TerraMind-1.0-tiny", "TerraMind_v1_tiny.pt", 192, 3)
+MODELS = {"terramind_tiny": (*_TINY, True, "season"),
+          "terramind_tiny_ctxnb": (*_TINY, True, "neighbor"),
+          "terramind_tiny_ctxall": (*_TINY, True, "all"),
+          "terramind_tiny_joint": (*_TINY, False, "season")}
 DEPTH = 12
 # OlmoEarth modality -> (TerraMind modality, its pretrained band order, the bands used = OlmoEarth
 # names in TerraMind's order, TerraMind's pretraining mean / std of the bands used)
@@ -88,8 +92,8 @@ class TerraMindOE(nn.Module):
 
     def __init__(self, name: str = "terramind_tiny", pretrained: bool = True):
         super().__init__()
-        folder, weights, D, heads, per_step = MODELS[name]
-        self.embedding_size, self.name, self.per_step = D, name, per_step
+        folder, weights, D, heads, per_step, context = MODELS[name]
+        self.embedding_size, self.name, self.per_step, self.context = D, name, per_step, context
         self.mods = list(MODS)
         self.proj_w = nn.ParameterDict()            # modality -> (D, bands, 256)
         self.mod_emb = nn.ParameterDict()           # modality -> (D,)
@@ -171,7 +175,8 @@ class TerraMindOE(nn.Module):
         """-> (tokens (S, N, D), mask (S, N), dims, masks, step (S, N)) as
         manyup.encoders.prithvi.PrithviOE.mixres_embed, for S2 and S1 (each its own modality,
         one band set), + each token's attention step: its time index (crops: `slot`), and its
-        image (crops: their month, 0-11; the coarse tokens 0)."""
+        image: the calendar month (0-11) of its step (crops: of their image; a season: its
+        centre month, as dated)."""
         p, D = patch_size, self.embedding_size
         dev = self.proj_w[self.mods[0]].device
         ts = sample.timestamps.to(dev)
@@ -194,7 +199,7 @@ class TerraMindOE(nn.Module):
                                         torch.arange(w, device=dev) * p, indexing="ij")
                 pos = sincos_2d(c(gy), c(gx), D).view(h, w, 1, D)
                 step = torch.arange(T, device=dev).view(1, 1, 1, T).expand(S, h, w, T)
-                image = torch.zeros_like(step)
+                image = ts[:, :, 1].view(S, 1, 1, T).expand(S, h, w, T)       # its month
             else:
                 if (h, w, T) != (1, 1, 1):
                     raise ValueError(f"crops are one patch of one step, got {(h, w, T)}")

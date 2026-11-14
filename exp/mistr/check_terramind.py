@@ -223,6 +223,46 @@ def steps_check(b):
     return ok
 
 
+def context_check(b):
+    """per_step one-way contexts: perturbing season s's composite moves exactly the crops whose
+    context holds s (season: their slot; neighbor: + the slot on their month's side; all:
+    every slot), computed here from the dates."""
+    ok = True
+    crops = crops_of(b, 60, seed=3)
+    bb, tt = crops[0], crops[1]
+    slot = b.season[bb, tt]
+    month = b.ms.timestamps[bb, tt, 1].cuda()
+    centre = b.ss.timestamps[bb, slot, 1].cuda()
+    d = torch.sign((month - centre + 6) % 12 - 6)
+    nb = slot + d
+    for name in ("terramind_tiny", "terramind_tiny_ctxnb", "terramind_tiny_ctxall"):
+        tm = TerraMindOE(name).cuda().eval()
+        with torch.no_grad():
+            tm.time_proj.weight.normal_(0, 0.5)
+        mix = OneWayEncoder(tm, 0, "center", 16, attn="cross_hr").cuda().eval()
+        for s_ in range(4):
+            with torch.no_grad():
+                _, hr, _, hx, _ = run_mix(mix, b, crops)
+                _, _, _, phx, _ = run_mix(mix, perturb_season(b, s_, []), crops)
+            if tm.context == "season":
+                reads = slot == s_
+            elif tm.context == "all":
+                reads = torch.ones_like(slot, dtype=torch.bool)
+            else:
+                reads = (slot == s_) | ((nb == s_) & (nb >= 0) & (nb < 4))
+            tok = torch.repeat_interleave(reads, hr.seqlens)
+            same = torch.equal(hx[~tok], phx[~tok])
+            delta = (hx - phx).abs().sum(-1)
+            per = torch.zeros(len(reads), device=delta.device).index_add_(
+                0, torch.repeat_interleave(torch.arange(len(reads), device=delta.device), hr.seqlens), delta)
+            moved = bool((per[reads & (hr.seqlens > 0)] > 0).all())
+            ok &= same and moved
+            print(f"context {tm.context:8s} perturb season {s_}: {int(reads.sum())}/{len(reads)} crops "
+                  f"read it -> {'all moved' if moved else 'SOME DID NOT MOVE'}, others "
+                  f"{'UNCHANGED' if same else 'CHANGED'}")
+    return ok
+
+
 def timing(b):
     tm = TerraMindOE("terramind_tiny").cuda().train()
     crops = crops_of(b, 400)
@@ -250,6 +290,7 @@ if __name__ == "__main__":
         raw = (x.index_select(-1, getattr(tm, f"idx_{m}")) * getattr(tm, f"a_{m}") + getattr(tm, f"b_{m}"))
         print(f"  {m}: standardized input mean {raw.mean((0, 1, 2, 3)).cpu().numpy().round(2)} "
               f"std {raw.std((0, 1, 2, 3)).cpu().numpy().round(2)}")
-    res = {"ref": ref_check(), "olmo": olmo_check(b), "steps": steps_check(b)}
+    res = {"ref": ref_check(), "olmo": olmo_check(b), "steps": steps_check(b),
+           "context": context_check(b)}
     timing(batch(32))
     print("ALL OK" if all(res.values()) else f"FAILED {[k for k, v in res.items() if not v]}")

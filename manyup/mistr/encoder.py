@@ -90,6 +90,7 @@ def sincos_2d(py: torch.Tensor, px: torch.Tensor, dim: int) -> torch.Tensor:
 
 
 ATTN = ("joint", "cross", "cross_hr")
+CONTEXT = ("season", "neighbor", "all")      # per_step one-way: what an image's crops read
 MAX_SEQS = 32768            # sequences per FlashAttention varlen call (see OneWayEncoder.blocks)
 
 
@@ -108,11 +109,13 @@ class OneWayEncoder(nn.Module):
         # per_step (a single-time backbone, manyup.encoders.terramind): one attention sequence
         # per (sample, time step) instead of per sample. Crops: attn joint, they join their
         # (owner, slot) sequence; one-way, the crops of one image (owner, month) read each other
-        # (cross_hr) and their context, the cached coarse tokens of: "season" their slot's
+        # (cross_hr) and their context, the cached coarse tokens of: "season" their slot;
+        # "neighbor" their slot + the adjacent slot on the side of the crop's month (none for
+        # the slot's own month; no wrap at the series' ends); "all" every step of the sample
         self.per_step = bool(getattr(encoder, "per_step", False))
         self.context = getattr(encoder, "context", "season")
-        if self.context not in ("season",):
-            raise ValueError(f"context {self.context!r}: season")
+        if self.context not in CONTEXT:
+            raise ValueError(f"context {self.context!r} not in {CONTEXT}")
         self.encoder, self.L = encoder, 0
         self.hr_type = nn.Parameter(torch.zeros(encoder.embedding_size))
         self.pos, self.lr_ps = pos, lr_ps
@@ -261,6 +264,7 @@ class OneWayEncoder(nn.Module):
         g_lr = torch.searchsorted(groups, k_lr)
         order = torch.argsort(g_lr, stable=True)
         lr_g = Packed(lr.x[order], torch.bincount(g_lr, minlength=len(groups)), None, {}, {})
+        self._groups = groups               # (the (sample, step) keys, for _oneway_by_image)
         return lr_g, [(p, torch.searchsorted(groups, k)) for (p, _), k in zip(crop_sets, k_c)], order
 
     @staticmethod
@@ -285,20 +289,37 @@ class OneWayEncoder(nn.Module):
             x_lr = self.encoder.norm(x)
         else:
             trace, x_lr = lr_enc[0], lr_enc[1][order]
-        dev, M = lr.x.device, 16
+        dev, M, K, keys = lr.x.device, 16, self.STEPS, self._groups
         k_img = [g * M + self._per_crop(p, p.image) for p, g in sets_g]       # (slot group, month)
         groups = torch.unique(torch.cat(k_img))
-        ctx = groups // M                                       # context = its slot's coarse tokens
-        n_ctx = lr_g.seqlens[ctx]
-        start = (torch.cumsum(lr_g.seqlens, 0) - lr_g.seqlens)[ctx]
+        own = groups // M                                       # its slot's group
+        # context = the contiguous run of (sample, step) groups [lo, hi] (keys sorted)
+        if self.context == "season":
+            lo = hi = own
+        elif self.context == "all":
+            smp = keys[own] // K
+            lo = torch.searchsorted(keys, smp * K)
+            hi = torch.searchsorted(keys, (smp + 1) * K) - 1
+        else:                               # neighbor: toward the crop month's side of its slot
+            g_month = torch.zeros(len(keys), dtype=torch.long, device=dev)
+            g_month[torch.repeat_interleave(torch.arange(len(keys), device=dev),
+                                            lr_g.seqlens)] = lr.image[order]
+            d = torch.sign((groups % M - g_month[own] + 6) % 12 - 6)          # -1, 0, +1
+            nb_key = keys[own] + d
+            nb = torch.searchsorted(keys, nb_key).clamp(max=len(keys) - 1)
+            ok = (keys[nb] == nb_key) & (keys[own] // K == nb_key // K) & (keys[own] % K + d >= 0)
+            nb = torch.where(ok, nb, own)
+            lo, hi = torch.minimum(own, nb), torch.maximum(own, nb)
+        ends = torch.cumsum(lr_g.seqlens, 0)
+        start = ends[lo] - lr_g.seqlens[lo]
+        n_ctx = ends[hi] - start
         off = torch.cumsum(n_ctx, 0) - n_ctx
         idx = (torch.repeat_interleave(start - off, n_ctx)
                + torch.arange(int(n_ctx.sum()), device=dev))   # the context tokens, group by group
-        trace_c = [t[idx] for t in trace]
-        lr_c = Packed(trace_c[0], n_ctx, None, {}, {})
-        outs = self._cross_blocks(lr_c, trace_c,
+        lr_c = Packed(trace[0], n_ctx, None, {}, {})    # (keys: trace[i][idx], projected once)
+        outs = self._cross_blocks(lr_c, trace,
                                   [(p, torch.searchsorted(groups, k)) for (p, _), k in zip(sets_g, k_img)],
-                                  self.L, self.attn == "cross_hr")
+                                  self.L, self.attn == "cross_hr", kv_idx=idx)
         out = torch.empty_like(x_lr)
         out[order] = x_lr
         return out, [self.encoder.norm(o) for o in outs]
@@ -355,8 +376,8 @@ class OneWayEncoder(nn.Module):
         return x_lr, [self.encoder.norm(o) for o in outs]
 
     def _cross_blocks(self, lr: Packed, trace: list[torch.Tensor],
-                      crop_sets: list[tuple[Packed, torch.Tensor]], lo: int, with_hr: bool
-                      ) -> list[torch.Tensor]:
+                      crop_sets: list[tuple[Packed, torch.Tensor]], lo: int, with_hr: bool,
+                      kv_idx: torch.Tensor | None = None) -> list[torch.Tensor]:
         """Blocks lo, lo + 1, .. (one per entry of trace = the lr tokens entering that block)
         on the crop tokens alone, with the blocks' own weights: varlen FlashAttention with the
         crop tokens of each sample as queries and, as keys / values, that sample's lr tokens
@@ -384,6 +405,8 @@ class OneWayEncoder(nn.Module):
             n_lr, n_c = blk.norm1(x_lr), blk.norm1(x_c[order])
             q = a.q_norm(heads(a.q(n_c)))
             k, v = a.k_norm(heads(a.k(n_lr))), heads(a.v(n_lr))
+            if kv_idx is not None:          # (keys shared by several sequences: projected once)
+                k, v = k[kv_idx], v[kv_idx]
             if with_hr:
                 k = torch.cat([k, a.k_norm(heads(a.k(n_c)))])[k_order]
                 v = torch.cat([v, heads(a.v(n_c))])[k_order]
