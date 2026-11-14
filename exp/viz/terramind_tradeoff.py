@@ -22,6 +22,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.ticker import LogLocator, NullFormatter  # noqa: E402
+from matplotlib.transforms import Bbox  # noqa: E402
 
 from exp.viz import res_pairs_tradeoff as rp  # noqa: E402
 from exp.viz.datasets_tradeoff import FAM, PAIR_COL  # noqa: E402
@@ -59,7 +60,10 @@ def panel(ax, task, title, t, metric, lower):
     ax.plot(f.x, f.test_primary, ls + mk, color=rp.INK, lw=1.2 * K, ms=7 * K, alpha=0.75,
             mfc=rp.INK if filled else rp.SURFACE, mec=rp.INK, mew=1.4 * K, zorder=3,
             label=label.replace("fixed resolution", "fixed TerraMind"))
+    ends = (f.ps.max(), f.ps.min())
     for _, r in f.iterrows():
+        if LABEL_PT and r.ps not in ends:     # (paper: the two ends named, as fig 03)
+            continue
         ax.annotate(rf"$S_{{{r.ps}}}T_{{{t}}}$", (r.x, r.test_primary), xytext=(4 * K, -4 * K),
                     textcoords="offset points", ha="left", va="top",
                     fontsize=LABEL_PT or 8.5, zorder=5)
@@ -85,28 +89,74 @@ def panel(ax, task, title, t, metric, lower):
         ax.spines[sp].set_visible(False)
     if lower:
         ax.invert_yaxis()
+    if LABEL_PT:            # (paper: titles, labels and legends set by paper())
+        return
     ax.set_ylabel(f"test {metric}" + (" (flipped)" if lower else "") + " $\\rightarrow$")
-    ax.set_title(title, loc="left", fontweight="bold", fontsize=9 if LABEL_PT else 12)
-    ax.set_xlabel("GMACs/sample" if LABEL_PT else "GMACs per sample, test (log scale)")
-    ax.legend(loc="lower right", frameon=False, fontsize=7 if LABEL_PT else 9,
-              handlelength=2.2)
+    ax.set_title(title, loc="left", fontweight="bold", fontsize=12)
+    ax.set_xlabel("GMACs per sample, test (log scale)")
+    ax.legend(loc="lower right", frameon=False, fontsize=9, handlelength=2.2)
+
+
+PAPER_TITLE = {   # (task, series) -> panel title, subtitle (fig 03's two lines)
+    ("pastis", "sea"): ("PASTIS", "crop types, mIoU, seasons"),
+    ("pastis", "mon"): ("PASTIS", "crop types, mIoU, months"),
+    ("planteur", "sea"): ("PLANTEUR", "crop types, mIoU"),
+    ("biomassters", "sea"): ("BioMassters", "biomass, RMSE (flipped)"),
+    ("yieldsat_raw", "sea"): ("YieldSAT", "yield, RMSE (flipped)"),
+}
+PAPER_PAIRS = [(16, "c8"), (12, "c12p6"), (8, "c4"), (6, "c6p3"), (4, "c4p2")]
 
 
 def paper():
-    """The appendix figure, in fig 03's style (exp.viz.datasets_tradeoff.draw_paper): Times
-    text, STIX maths, TrueType fonts, CVPR text width, no title."""
+    """The appendix figure in fig 03's style (exp.viz.datasets_tradeoff.draw_paper): one row
+    across the CVPR text width, Times text, STIX maths, TrueType fonts, lone stars, the fixed
+    curves' two ends named, MiSTR's pairs (colour) and the fixed baselines in legends below."""
     global K, LABEL_PT
     K, LABEL_PT = 0.55, 7.5
     with plt.rc_context({"font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
                          "xtick.labelsize": 8, "ytick.labelsize": 8,
                          "font.family": ["Liberation Serif", "DejaVu Sans"],
                          "mathtext.fontset": "stix", "pdf.fonttype": 42}):
-        fig, axes = plt.subplots(1, len(PANELS), figsize=(6.875, 2.9), facecolor=rp.SURFACE)
+        fig, axes = plt.subplots(1, len(PANELS), figsize=(6.875, 2.75), facecolor=rp.SURFACE)
         for ax, spec in zip(axes, PANELS):
             ax.set_facecolor(rp.SURFACE)
             panel(ax, *spec)
-            ax.margins(0.08)
-        fig.tight_layout(w_pad=1.5)
+            ax.set_box_aspect(1.25)
+            ax.margins(0.1)
+            lo, hi = ax.get_xlim()
+            ax.set_xlim(lo, hi * 3.2)       # (room for the end labels)
+            ax.xaxis.set_major_locator(LogLocator(base=10, numticks=12))
+            ax.xaxis.set_minor_formatter(NullFormatter())
+            ax.tick_params(labelsize=7)
+            ax.set_xlabel("GMACs per sample")
+            name, sub = PAPER_TITLE[(spec[0], spec[2])]
+            ax.set_title(name, loc="left", fontweight="bold", pad=13)
+            ax.text(0, 1.02, sub, fontsize=8, transform=ax.transAxes, va="bottom")
+        axes[0].set_ylabel("test metric $\\rightarrow$")
+        fig.subplots_adjust(left=0.06, right=0.99, bottom=0.3, top=0.88, wspace=0.42)
+        star = dict(marker="*", ls="none", ms=13 * K, mew=0)
+        h = [plt.Line2D([], [], color=PAIR_COL.get(k, S4S2_COL), **star) for k in PAPER_PAIRS]
+        lab = [rf"$S_{{{ps}}}$ & $S_{{{int(g[1:].split('p')[-1])}}}$" if "p" in g
+               else rf"$S_{{{ps}}}$ & $S_{{{g[1:]}}}$" for ps, g in PAPER_PAIRS]
+        leg = fig.legend(h, lab, loc="upper left", borderaxespad=0, ncol=3, frameon=False,
+                         title="\u2605 MiSTR TerraMind (ours), one series",
+                         title_fontproperties={"weight": "bold"}, alignment="left",
+                         handlelength=1.2, columnspacing=1.2)
+        fig.add_artist(leg)
+        h = [plt.Line2D([], [], color=rp.INK, marker=FAM[f][1], ms=7 * K, ls=FAM[f][0],
+                        lw=1.2 * K, mfc=rp.INK if FAM[f][2] else rp.SURFACE, alpha=0.75)
+             for f in ("sea", "mon")]
+        leg2 = fig.legend(h, ["seasonal inputs", "monthly inputs"], loc="upper left",
+                          borderaxespad=0, frameon=False, title="fixed-res TerraMind",
+                          title_fontproperties={"weight": "bold"}, alignment="left",
+                          handlelength=2.6)
+        r = fig.canvas.get_renderer()
+        to_fig = fig.transFigure.inverted()
+        span = to_fig.transform_bbox(Bbox.union([ax.get_tightbbox(r) for ax in axes]))
+        w1, w2 = (to_fig.transform_bbox(lg.get_window_extent(r)).width for lg in (leg, leg2))
+        left = (span.x0 + span.x1 - w1 - 0.05 - w2) / 2
+        leg.set_bbox_to_anchor((left, span.y0 - 0.02), transform=fig.transFigure)
+        leg2.set_bbox_to_anchor((left + w1 + 0.05, span.y0 - 0.02), transform=fig.transFigure)
         fig.savefig(PAPER_OUT, facecolor=rp.SURFACE, bbox_inches="tight", pad_inches=0.02)
         plt.close(fig)
     K, LABEL_PT = 1.0, None
