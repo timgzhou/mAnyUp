@@ -96,13 +96,15 @@ class MiSTR(nn.Module):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             return self.mix.head_blocks(self.mix.embed(ss, self.cfg.coarse_patch))
 
-    def tokenize_crops(self, ms, plan: Windows, season, lr: Packed) -> Packed:
+    def tokenize_crops(self, ms, plan: Windows, season, lr: Packed, ss=None) -> Packed:
         """The plan's windows of the monthly images, one single-patch sequence each, placed at
         their pixel position and the time slot of their coarse step."""
         if plan.src != "months":
             raise ValueError(f"windows of {plan.src}: date crops are archived")
-        crops = crop_patches(ms, plan.b, plan.t if plan.src_t is None else plan.src_t,
-                             plan.py, plan.px, plan.patch, pixels=True)
+        t = plan.t if plan.src_t is None else plan.src_t
+        if self.cfg.crop_time == "season":      # space-only: the coarse step's own composite
+            ms, t = ss, season[plan.b, t]
+        crops = crop_patches(ms, plan.b, t, plan.py, plan.px, plan.patch, pixels=True)
         slot = season[plan.b, plan.t] if plan.slot is None else plan.slot
         with torch.autocast("cuda", dtype=torch.bfloat16):
             hr = self.mix.embed(crops, plan.patch, slot=slot, py=plan.py + self.lo,
@@ -212,9 +214,14 @@ class MiSTR(nn.Module):
                 and (self.training or torch.is_grad_enabled())):
             raise ValueError("forward(seasons=/lr_enc=...) reuses no-grad tokens: inference only")
         ms, ss, season, present = self._inputs(ms, ss, season, present)
+        if self.cfg.crop_time == "season":
+            if logw is not None:
+                raise ValueError("crop gates with crop_time season: not ported")
+            plan = ([p.per_season(season) for p in plan] if isinstance(plan, list)
+                    else plan.per_season(season))
         plans, logw = self.split(plan, logw)
         lr = self.tokenize_seasons(ss, season) if seasons is None else seasons
-        crops = [(self.tokenize_crops(ms, p, season, lr), p) for p in plans]
+        crops = [(self.tokenize_crops(ms, p, season, lr, ss), p) for p in plans]
         lr_F, hr_F = self.encode(lr, crops, ss.timestamps.shape[1], lr_enc)
         return MixedPassOutput(self.decode(lr_F, hr_F, plans, season, present, logw), lr_F, hr_F)
 

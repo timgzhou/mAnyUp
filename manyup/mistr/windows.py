@@ -66,6 +66,24 @@ class Windows:
         return Windows(self.b, self.t, py // LOOKUP_PS, px // LOOKUP_PS, py, px, self.patch,
                     self.src, self.src_t, self.slot, self.offgrid)
 
+    def take(self, i: torch.Tensor) -> "Windows":
+        """The crops at index i (a long tensor)."""
+        g = lambda v: None if v is None else v[i]                                # noqa: E731
+        return Windows(self.b[i], self.t[i], self.y[i], self.x[i], self.py[i], self.px[i],
+                       self.patch, self.src, g(self.src_t), g(self.slot), self.offgrid)
+
+    def per_season(self, season: torch.Tensor) -> "Windows":
+        """One crop per (sample, season slot, window): the first month of each (crop_time
+        season, where a season's months would all cut the same composite)."""
+        if not len(self):
+            return self
+        s = season[self.b, self.t]
+        key = torch.stack([self.b, s, self.py, self.px], 1)
+        _, inv = torch.unique(key, dim=0, return_inverse=True)
+        first = torch.full((int(inv.max()) + 1,), len(self), device=inv.device, dtype=torch.long)
+        first.scatter_reduce_(0, inv, torch.arange(len(self), device=inv.device), "amin")
+        return self.take(first.sort().values)
+
     @classmethod
     def from_grid(cls, mask: torch.Tensor, patch: int) -> "Windows":
         """mask (B, T, 64 / patch, 64 / patch) bool on the patch's own non-overlapping grid ->

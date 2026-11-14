@@ -49,7 +49,11 @@ def step(model, selector, batch):
         return ctx.out0.prediction, sel.aux, 0      # no windows: the coarse pass IS the output
     out = model(batch.ms, batch.ss, batch.season, batch.present, sel.plan, sel.logw,
                 batch.dates, ctx.coarse_tokens if reuse else None, ctx.coarse_cache if reuse else None)
-    return out.prediction, sel.aux, n_crops(sel.plan)
+    plan = sel.plan
+    if model.cfg.crop_time == "season":     # the model encodes one crop per (window, season)
+        plan = ([p.per_season(batch.season.to(p.b.device)) for p in plan] if isinstance(plan, list)
+                else plan.per_season(batch.season.to(plan.b.device)))
+    return out.prediction, sel.aux, n_crops(plan)
 
 
 @torch.no_grad()
@@ -123,6 +127,15 @@ def measure_compute(model, selector, dl, batches: int) -> dict:
             "tokens_per_block": round(count.token_blocks / n_samples / n_blocks, 1),
             "longest_sequence": count.max_seq, "compute_samples": n_samples,
             "compute_crops_per_sample": round(crops / n_samples, 1)}
+
+
+def test_cost(model, selector, dl) -> dict:
+    """measure_compute over every batch of the test split -> gmacs_test, tokens_test,
+    crops_test (the cost the figures plot)."""
+    c = measure_compute(model, selector, dl, 10**9)
+    return {"gmacs_test": c["gmacs"], "gmacs_attention_test": c["gmacs_attention"],
+            "tokens_per_block_test": c["tokens_per_block"],
+            "crops_per_sample_test": c["compute_crops_per_sample"]}
 
 
 def flat(d: dict, pre: str = "") -> dict:
@@ -314,6 +327,9 @@ def run(cfg: RunConfig) -> dict:
     test, test_crops = evaluate(model, selector, task, dl["test"], tc.limit_batches)
     hours = hours_before + (time.time() - t_start) / 3600
     cost = measure_compute(model, selector, dl[tc.compute_split], tc.compute_batches)
+    # + the cost over the WHOLE test split (2026-11-13: 4 val batches put fixed monthly runs ~8%
+    # low -- the months present differ; MiSTR's crop share differs under the global threshold)
+    cost = {**cost, **test_cost(model, selector, dl["test"])}
     print(f"TEST {name} (best val epoch {best_epoch}, val {best:.4f}): {_brief(test)} | "
           f"{test_crops:.0f} crops/sample | {cost['gmacs']:.2f} GMACs/sample "
           f"({cost['tokens_per_block']:.0f} tokens/block)", flush=True)
@@ -337,6 +353,7 @@ def run(cfg: RunConfig) -> dict:
             thr = "val" if val_threshold(model, selector, dl["val"], tc.limit_batches) else ""
             t, tcr = evaluate(model, selector, task, dl["test"], tc.limit_batches)
             c = measure_compute(model, selector, dl[tc.compute_split], tc.compute_batches)
+            c = {**c, **test_cost(model, selector, dl["test"])}
             print(f"TEST {name} @ percentage {qs} extra_steps {tx}: {_brief(t)} | {tcr:.0f} "
                   f"crops/sample | {c['gmacs']:.2f} GMACs/sample", flush=True)
             _append(out, {**row, "select.percentage": qs, "select.extra_steps": tx,

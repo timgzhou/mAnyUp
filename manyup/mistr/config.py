@@ -34,6 +34,9 @@ class ModelConfig:
     coarse_time: str = "season"     # T of the coarse tokens: season composites | month (fixed
     #                                 monthly models: every month its own token)
     window_px: int = 8              # the selected windows' size; their fine tokens' S
+    crop_time: str = "month"        # T of the fine tokens: month (cut from the monthly images) |
+    #                                 season (cut from the coarse step's composite: space-only,
+    #                                 one crop per (window, season))
     fine_patch: int = 0             # > 0: a window is tokenized as its sub-patches of this size
     #                                 (e.g. 14 px windows as 7 px tokens: S14Tsea+S7Tmon)
     attention: str = "one_way"      # one_way: fine tokens read the coarse ones and each other,
@@ -142,7 +145,7 @@ class RunConfig:
                       "apt": f"-w{m.window_px}-keep{b.keep:g}"
                              + ("" if b.scorer == "entropy" else f"-{b.scorer}")}[b.method])
         else:
-            tag = (f"mistr_{self.task}_{coarse}+S{self.fine_patch}Tmon"
+            tag = (f"mistr_{self.task}_{coarse}+S{self.fine_patch}T{m.crop_time[:3]}"
                    + (f"-w{m.window_px}" if m.fine_patch else "")
                    + f"_q{100 * s.percentage:g}"
                    + (f"_x{s.extra_steps:g}" if s.extra_steps else "")
@@ -171,6 +174,8 @@ class RunConfig:
             if self.baseline is not None or t.warmup != "none" or t.freeze_model:
                 raise ValueError("fixed: no baseline, warm-up or frozen model")
             return
+        if m.crop_time not in ("month", "season"):
+            raise ValueError(f"model.crop_time {m.crop_time!r}: month or season")
         if m.coarse_time != "season" and self.baseline is None:
             raise ValueError("model.coarse_time month: fixed models only (baselines: "
                              "baseline.tokens)")
