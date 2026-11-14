@@ -29,14 +29,15 @@ EPOCHS = {"biomassters": 20}
 BATCH = {("fixed", 2, "month"): 16}     # (S2Tmon at 32 needs > 44 GB: L40S out of memory)
 # hours per run, generous (links = ceil(1.5 h / 2.4); spare links exit at once). PASTIS from the
 # TerraMind runs and smoke tests; the other datasets are data-bound, from their OlmoEarth runs
-HOURS = {"pastis": {16: 1, 12: 1, 8: 1, 6: 1.5, 4: 3, 2: 4}, "planteur": 3.5,
-         "biomassters": 3, "yieldsat_raw": 3.5}
+HOURS = {"pastis": {16: 1, 12: 1, 8: 1, 6: 1.5, 4: 3, 2: 4},
+         "planteur": {16: 1, 12: 1, 8: 1.5, 6: 2, 4: 3},      # (TerraMind round 5: S16 .4 h)
+         "biomassters": {16: 2, 12: 2, 8: 2.5, 6: 3, 4: 4.5},  # (round 5: S16 1.2 h, 20 ep)
+         "yieldsat_raw": {16: 1, 12: 1, 8: 1.5, 6: 2, 4: 3}}   # (round 5: S16 .45 h)
 MON_X = 2.0                              # monthly series: ~2-3x the tokens
 
 
 def hours(task, ps, mistr, mon):
-    h = HOURS[task]
-    h = h[ps] if isinstance(h, dict) else h
+    h = HOURS[task][ps]
     return h * (MON_X if mon and (task == "pastis" or ps < 16) else 1) * (1.5 if mistr else 1)
 
 
@@ -46,6 +47,8 @@ def main():
     ap.add_argument("--qs", nargs="+", type=float, default=[0.125, 0.25, 0.5])
     ap.add_argument("--kinds", nargs="+", default=["fixed", "mistr"])
     ap.add_argument("--series", nargs="+", default=["season", "month"])
+    ap.add_argument("--fixed_ps", nargs="*", type=int, default=None, help="override GRID's")
+    ap.add_argument("--mistr_ps", nargs="*", type=int, default=None, help="coarse patches")
     ap.add_argument("--seeds", nargs="+", type=int, default=[0])
     ap.add_argument("--prefix", default="tm")
     ap.add_argument("--out", default="checkpoints/configs/final")
@@ -55,6 +58,8 @@ def main():
     for t in a.tasks:
         ep = EPOCHS.get(t, 100)
         fixed_ps, mistr_ps = GRID[t]
+        fixed_ps = fixed_ps if a.fixed_ps is None else a.fixed_ps
+        mistr_ps = mistr_ps if a.mistr_ps is None else a.mistr_ps
         for ser in a.series:
             mon = ser == "month"
             runs = []
