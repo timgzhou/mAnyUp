@@ -117,11 +117,11 @@ def paper():
                          "xtick.labelsize": 8, "ytick.labelsize": 8,
                          "font.family": ["Liberation Serif", "DejaVu Sans"],
                          "mathtext.fontset": "stix", "pdf.fonttype": 42}):
-        fig, axes = plt.subplots(1, len(PANELS), figsize=(6.875, 2.75), facecolor=rp.SURFACE)
+        fig, axes = plt.subplots(1, len(PANELS), figsize=(6.875, 4.2), facecolor=rp.SURFACE)
         for ax, spec in zip(axes, PANELS):
             ax.set_facecolor(rp.SURFACE)
             panel(ax, *spec)
-            ax.set_box_aspect(1.25)
+            ax.set_box_aspect(2.0)          # (appendix: tall panels)
             ax.margins(0.1)
             lo, hi = ax.get_xlim()
             ax.set_xlim(lo, hi * 3.2)       # (room for the end labels)
