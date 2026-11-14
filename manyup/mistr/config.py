@@ -30,7 +30,7 @@ WARMUP = ("none", "oracle", "random")
 @dataclass
 class ModelConfig:
     backbone: str = "tiny"          # an OlmoEarth size (tiny, base, ...), prithvi_tiny / _100m, terramind_tiny[_joint]
-    coarse_patch: int = 16          # S of the coarse tokens: 16, 14, 12, 10, 8, 6 or 4 px
+    coarse_patch: int = 16          # S of the coarse tokens: 16, 14, 12, 10, 8, 6, 4 or 2 px
     coarse_time: str = "season"     # T of the coarse tokens: season composites | month (fixed
     #                                 monthly models: every month its own token)
     window_px: int = 8              # the selected windows' size; their fine tokens' S
@@ -166,8 +166,8 @@ class RunConfig:
         m, s, t = self.model, self.select, self.train
         if m.attention not in ATTENTION or m.coarse_time not in ("season", "month"):
             raise ValueError(f"model.attention {m.attention!r} / coarse_time {m.coarse_time!r}")
-        if m.coarse_patch not in (4, 6, 8, 10, 12, 14, 16):
-            raise ValueError(f"model.coarse_patch {m.coarse_patch}: 16, 14, 12, 10, 8, 6 or 4")
+        if m.coarse_patch not in (2, 4, 6, 8, 10, 12, 14, 16):
+            raise ValueError(f"model.coarse_patch {m.coarse_patch}: 16, 14, 12, 10, 8, 6, 4 or 2")
         if t.warmup not in WARMUP or t.warmup_attention not in ATTENTION:
             raise ValueError(f"train.warmup {t.warmup!r} / warmup_attention {t.warmup_attention!r}")
         if self.fixed:

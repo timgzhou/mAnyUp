@@ -6,7 +6,7 @@
 # first link waits for chain k - SLOTS's last link). <= 3 h links (max_hours 2.5, afterany; a
 # finished run's spare links exit at once). Done runs are skipped. PLANTEUR gets 128 GB so the
 # page cache holds its 83 GB train split.
-#   [KIND=fixed] [TASKS=...] [SEEDS="0"] [SLOTS=12] [PAIRS="16c8 8c4"] [QS="0.25"] [FAMS="sea mon"]
+#   [KIND=fixed|terramind (TM_ARGS="--tasks pastis ...", SKIP=<regex of names>)] [TASKS=...] [SEEDS="0"] [SLOTS=12] [PAIRS="16c8 8c4"] [QS="0.25"] [FAMS="sea mon"]
 #   [PATCHES="16"] [TASK_MAP="pastis=pastis_clean"] [PREFIX=mxfin] [OVERRIDE="train.warmup=random"]
 #   [HOURS_SCALE="pastis=0.8 planteur=0.3 biomassters=0.85 yieldsat_raw=0.35"] [DRY=1]
 #   bash scripts/slurm/main_result.sh
@@ -40,7 +40,10 @@ while read -r JOB L CFG NAME DONE; do
            train.max_hours=2.5); j=$((j + 1))
   done
   lasts+=("$prev"); n=$((n + 1))
-done < <(if [ "${KIND:-mistr}" = fixed ]; then
+done < <(if [ "${KIND:-mistr}" = terramind ]; then   # (TM_ARGS: exp.mistr.terramind_configs args)
+           python -W ignore -m exp.mistr.terramind_configs --prefix "${PREFIX:-tm}" ${TM_ARGS:-} \
+             2>/dev/null | grep -E "^${PREFIX:-tm}_" | grep -vE "${SKIP:-^$}"
+         elif [ "${KIND:-mistr}" = fixed ]; then
            python -W ignore -m exp.mistr.fixed_configs --prefix "${PREFIX:-fxfin}" \
              --tasks ${TASKS:-pastis planteur biomassters yieldsat_raw} --seeds ${SEEDS:-0} \
              ${FAMS:+--fams $FAMS} ${PATCHES:+--patches $PATCHES} \

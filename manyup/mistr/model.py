@@ -53,8 +53,8 @@ class MiSTR(nn.Module):
         super().__init__()
         if task.per_step:
             raise ValueError("per-step tasks: archived with EuroMineNet (git tag pre-mistr-cleanup)")
-        if cfg.coarse_patch not in (4, 6, 8, 10, 12, 14, 16):
-            raise ValueError(f"coarse_patch {cfg.coarse_patch}: 16, 14, 12, 10, 8, 6 or 4")
+        if cfg.coarse_patch not in (2, 4, 6, 8, 10, 12, 14, 16):
+            raise ValueError(f"coarse_patch {cfg.coarse_patch}: 16, 14, 12, 10, 8, 6, 4 or 2")
         self.task, self.cfg = task, cfg
         if cfg.backbone in PRITHVI:   # Prithvi-EO-2.0, PI-resized (manyup.encoders.prithvi)
             encoder = PrithviOE(cfg.backbone, pretrained)
@@ -79,7 +79,8 @@ class MiSTR(nn.Module):
         self.lo = (-(-TILE // cfg.coarse_patch) * cfg.coarse_patch - TILE) // 2
         self.readout = AttentionPoolDecoder(D, lr_px=self.head_px, base_px=cfg.coarse_patch,
                                         months_prior=cfg.months_prior,
-                                        **({"crop_px": 2, "out_px": TILE} if self.lo else {}))
+                                        **({"crop_px": 2, "out_px": TILE}
+                                           if self.lo or cfg.coarse_patch < LOOKUP_PS else {}))
 
     @property
     def readout0(self) -> nn.Module:
