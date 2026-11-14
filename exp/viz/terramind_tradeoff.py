@@ -32,6 +32,8 @@ S4S2_COL = plt.get_cmap("Set2").colors[6]   # (S4+S2: not in fig 03; the palette
 OUT = Path("figures/terramind_tradeoff.png")
 PAPER_OUT = Path("figures/paper/15_TerraMind-MiSTR.pdf")
 K, LABEL_PT = 1.0, None     # marker / line scale, point label size (the paper figure: smaller)
+STAR = 13                   # MiSTR star size before K (the paper figure: smaller, the gap to
+#                             the fixed curve stays visible)
 NAME = re.compile(r"^(?P<kind>fixed|mistr)_(?P<tk>[a-z_]+?)_S(?P<ps>\d+)T(?P<t>sea|mon)"
                   r"(?:\+S(?P<cp>\d+)T(?P<ct>sea|mon)(?:-w(?P<w>\d+))?_q(?P<q>[\d.]+)_woracle\d+)?"
                   r"_terramind_tiny_ep\d+_seed0_[0-9a-f]{8}$")
@@ -73,7 +75,7 @@ def panel(ax, task, title, t, metric, lower):
         col = PAIR_COL.get((ps, f"c{w}p{cp}" if w else f"c{cp}"), S4S2_COL)
         # (paper: lone stars, as fig 03)
         ax.plot(g.x, g.test_primary, "*" if LABEL_PT else "-*", color=col, lw=2.4 * K,
-                ms=13 * K, mec=col, mew=1.2 * K,
+                ms=STAR * K, mec=col, mew=0 if LABEL_PT else 1.2 * K,
                 zorder=6, label=rf"MiSTR $S_{{{ps}}}T_{{{t}}}+S_{{{cp}}}T_{{{t}}}$")
         for _, r in g.iterrows() if not LABEL_PT else ():
             ax.annotate(f"q{r.q:g}", (r.x, r.test_primary), xytext=(-6 * K, 4 * K),
@@ -108,58 +110,56 @@ PAPER_PAIRS = [(16, "c8"), (12, "c12p6"), (8, "c4"), (6, "c6p3"), (4, "c4p2")]
 
 
 def paper():
-    """The appendix figure in fig 03's style (exp.viz.datasets_tradeoff.draw_paper): one row
-    across the CVPR text width, Times text, STIX maths, TrueType fonts, lone stars, the fixed
-    curves' two ends named, MiSTR's pairs (colour) and the fixed baselines in legends below."""
-    global K, LABEL_PT
-    K, LABEL_PT = 0.55, 7.5
+    """The appendix figure in fig 03's style (exp.viz.datasets_tradeoff.draw_paper): a 2 x 3
+    grid across the CVPR text width, Times text, STIX maths, TrueType fonts, lone stars, the fixed
+    curves' two ends named, MiSTR's pairs (colour) and the fixed baselines in legends in the sixth cell."""
+    global K, LABEL_PT, STAR
+    K, LABEL_PT, STAR = 0.55, 7.5, 10
     with plt.rc_context({"font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
                          "xtick.labelsize": 8, "ytick.labelsize": 8,
                          "font.family": ["Liberation Serif", "DejaVu Sans"],
                          "mathtext.fontset": "stix", "pdf.fonttype": 42}):
-        fig, axes = plt.subplots(1, len(PANELS), figsize=(6.875, 4.2), facecolor=rp.SURFACE)
-        for ax, spec in zip(axes, PANELS):
+        # (2 x 3 grid: five panels, the legends in the sixth cell)
+        fig, grid = plt.subplots(2, 3, figsize=(6.875, 6.2), facecolor=rp.SURFACE)
+        axes = grid.flat[:len(PANELS)]
+        for i, (ax, spec) in enumerate(zip(axes, PANELS)):
             ax.set_facecolor(rp.SURFACE)
             panel(ax, *spec)
-            ax.set_box_aspect(2.0)          # (appendix: tall panels)
             ax.margins(0.1)
             lo, hi = ax.get_xlim()
-            ax.set_xlim(lo, hi * 3.2)       # (room for the end labels)
+            ax.set_xlim(lo, hi * 2.4)       # (room for the end labels)
             ax.xaxis.set_major_locator(LogLocator(base=10, numticks=12))
             ax.xaxis.set_minor_formatter(NullFormatter())
-            ax.tick_params(labelsize=7)
+            ax.tick_params(labelsize=7.5)
             ax.set_xlabel("GMACs per sample")
+            if i % 3 == 0:
+                ax.set_ylabel("test metric $\\rightarrow$")
             name, sub = PAPER_TITLE[(spec[0], spec[2])]
             ax.set_title(name, loc="left", fontweight="bold", pad=13)
             ax.text(0, 1.02, sub, fontsize=8, transform=ax.transAxes, va="bottom")
-        axes[0].set_ylabel("test metric $\\rightarrow$")
-        fig.subplots_adjust(left=0.06, right=0.99, bottom=0.3, top=0.88, wspace=0.42)
-        star = dict(marker="*", ls="none", ms=13 * K, mew=0)
+        cell = grid.flat[-1]
+        cell.axis("off")
+        star = dict(marker="*", ls="none", ms=11 * K, mew=0)
         h = [plt.Line2D([], [], color=PAIR_COL.get(k, S4S2_COL), **star) for k in PAPER_PAIRS]
         lab = [rf"$S_{{{ps}}}$ & $S_{{{int(g[1:].split('p')[-1])}}}$" if "p" in g
                else rf"$S_{{{ps}}}$ & $S_{{{g[1:]}}}$" for ps, g in PAPER_PAIRS]
-        leg = fig.legend(h, lab, loc="upper left", borderaxespad=0, ncol=3, frameon=False,
-                         title="\u2605 MiSTR TerraMind (ours), one series",
-                         title_fontproperties={"weight": "bold"}, alignment="left",
-                         handlelength=1.2, columnspacing=1.2)
-        fig.add_artist(leg)
+        leg = cell.legend(h, lab, loc="upper left", bbox_to_anchor=(0.02, 1.0), ncol=2,
+                          frameon=False, title="\u2605 MiSTR TerraMind (ours)",
+                          title_fontproperties={"weight": "bold"}, alignment="left",
+                          handlelength=1.2, columnspacing=1.2)
+        cell.add_artist(leg)
         h = [plt.Line2D([], [], color=rp.INK, marker=FAM[f][1], ms=7 * K, ls=FAM[f][0],
                         lw=1.2 * K, mfc=rp.INK if FAM[f][2] else rp.SURFACE, alpha=0.75)
              for f in ("sea", "mon")]
-        leg2 = fig.legend(h, ["seasonal inputs", "monthly inputs"], loc="upper left",
-                          borderaxespad=0, frameon=False, title="fixed-res TerraMind",
-                          title_fontproperties={"weight": "bold"}, alignment="left",
-                          handlelength=2.6)
-        r = fig.canvas.get_renderer()
-        to_fig = fig.transFigure.inverted()
-        span = to_fig.transform_bbox(Bbox.union([ax.get_tightbbox(r) for ax in axes]))
-        w1, w2 = (to_fig.transform_bbox(lg.get_window_extent(r)).width for lg in (leg, leg2))
-        left = (span.x0 + span.x1 - w1 - 0.05 - w2) / 2
-        leg.set_bbox_to_anchor((left, span.y0 - 0.02), transform=fig.transFigure)
-        leg2.set_bbox_to_anchor((left + w1 + 0.05, span.y0 - 0.02), transform=fig.transFigure)
+        cell.legend(h, ["seasonal inputs", "monthly inputs"], loc="upper left",
+                    bbox_to_anchor=(0.02, 0.45), frameon=False, title="fixed-res TerraMind",
+                    title_fontproperties={"weight": "bold"}, alignment="left",
+                    handlelength=2.6)
+        fig.subplots_adjust(left=0.08, right=0.99, bottom=0.07, top=0.94, wspace=0.35,
+                            hspace=0.45)
         fig.savefig(PAPER_OUT, facecolor=rp.SURFACE, bbox_inches="tight", pad_inches=0.02)
         plt.close(fig)
-    K, LABEL_PT = 1.0, None
+    K, LABEL_PT, STAR = 1.0, None, 13
     print(PAPER_OUT)
 
 
