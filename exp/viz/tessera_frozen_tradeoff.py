@@ -8,7 +8,9 @@ GMACs per 128 px patch (the head is the same for every point of a panel). Drawn:
   fixed       grey: composites sea -> mon -> semi -> raw (filled, solid) and K evenly spaced
               raw frames uni8 -> 16 -> 24 -> raw (hollow, dashed)
   per pair    colour = coarse > fine (sea>mon, sea>raw, mon>raw)
-    attn      solid line, circles: pretrained-pool selection at 1 / 1.5 / 2 (/3) windows per px
+    attn      solid line, circles: pretrained-pool selection at 0.25 / 0.5 / 1 / 1.5 / 2 (/3)
+              windows per px (below 1: only the most uncertain pixels re-encode, by entropy)
+    attn-rpx  +: the same at 0.25 / 0.5 with random pixels
     tattn     dashed line, diamonds: task-tuned pool queries (exp.tessera.pooltune), if present
     fixed win dotted line, hollow squares: the same windows for every pixel (the train-split
               attention ranking; for sea that is Jul-Sep at 1 window)
@@ -49,8 +51,9 @@ def series(df, pair, pick, budgets):
 
 def fixed_window(df, pair):
     """the windows of the train-split attention ranking, the same for every pixel."""
-    keys = ([f"{pair}-b1-fix3", f"{pair}-b2-fixattn"] if pair.startswith("sea")
-            else [f"{pair}-b{b}-fixattn" for b in (1, 2, 3)])
+    keys = [f"{pair}-b0.25-fixattn", f"{pair}-b0.5-fixattn"] + \
+        ([f"{pair}-b1-fix3", f"{pair}-b2-fixattn"] if pair.startswith("sea")
+         else [f"{pair}-b{b}-fixattn" for b in (1, 2, 3)])
     keys = [k for k in keys if k in df.index]
     return [df.loc[k].gmacs for k in keys], [df.loc[k].test_miou for k in keys]
 
@@ -67,7 +70,7 @@ def panel(ax, df, title):
         ax.plot(r.gmacs, r.test_miou, "o", ms=5, mec=GREY, mfc="white" if hollow else GREY, zorder=2)
         ax.annotate(FIXED_LABEL.get(lv, lv), (r.gmacs, r.test_miou), xytext=(3, -9),
                     textcoords="offset points", fontsize=7, color="0.35")
-    budgets = ("1", "1.5", "2", "3")
+    budgets = ("0.25", "0.5", "1", "1.5", "2", "3")
     for pair in PAIRS:
         c = COL[pair]
         bs, x, y = series(df, pair, "attn", budgets)
@@ -79,6 +82,8 @@ def panel(ax, df, title):
             ax.plot(x, y, "--D", color=c, lw=1.4, ms=4.5, zorder=4)
         x, y = fixed_window(df, pair)
         ax.plot(x, y, ":s", color=c, lw=1.2, ms=5, mfc="white", zorder=3)
+        _, x, y = series(df, pair, "attn-rpx", budgets)
+        ax.plot(x, y, "+", color=c, ms=8, mew=1.5, zorder=3)
         k = f"{pair}-b1-rand"
         if k in df.index:
             ax.plot(df.loc[k].gmacs, df.loc[k].test_miou, "x", color=c, ms=6, mew=1.5, zorder=3)
@@ -102,7 +107,8 @@ def main():
              Line2D([], [], color="k", marker="o", lw=1.6, label="MiSTR, pretrained-pool attention (windows/px)"),
              Line2D([], [], color="k", marker="D", ls="--", lw=1.4, label="MiSTR, task-tuned pool attention"),
              Line2D([], [], color="k", marker="s", mfc="white", ls=":", lw=1.2, label="same windows for every pixel"),
-             Line2D([], [], color="k", marker="x", lw=0, mew=1.5, label="random window per pixel")]
+             Line2D([], [], color="k", marker="x", lw=0, mew=1.5, label="random window per pixel"),
+             Line2D([], [], color="k", marker="+", lw=0, ms=8, mew=1.5, label="b < 1: random pixels (not entropy)")]
     pairs = [Line2D([], [], color=COL[p], lw=3, label=p.replace(">", " → ")) for p in PAIRS]
     fig.legend(handles=style + pairs, loc="lower center", ncol=5, fontsize=8, frameon=False,
                bbox_to_anchor=(0.5, -0.02))
