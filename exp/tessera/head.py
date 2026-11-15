@@ -1,6 +1,11 @@
-"""A UNet head on cached frozen Tessera embeddings of PASTIS (exp.tessera.embed) -> mIoU.
+"""Heads on cached frozen Tessera embeddings of PASTIS (exp.tessera.embed) -> mIoU.
 
-    python -m exp.tessera.head --config sea>mon-b1-attn [--epochs 60] [--limit N]
+    python -m exp.tessera.head --config sea>mon-b1-attn [--heads unet,linear,mlp] [--limit N]
+
+Tessera pools time inside its encoder, so a head only maps the 128-d pixel map to classes.
+  unet           spatial context from neighbouring pixels (the encoder has none)
+  linear / mlp   per pixel (1x1 convs): the clean time-only comparison -- a pixel's prediction
+                 uses only its own embedding. Results: results/tessera/pastis_frozen_<head>.csv
 
 Tessera's own PASTIS protocol: frozen 128-d pixel embeddings + a lightweight UNet. Every
 configuration gets the same head and recipe, so the head is constant cost and the
@@ -109,26 +114,30 @@ def evaluate(net, x, y, bs=32, entropy=False):
     return meter.compute(), (torch.cat(ent).numpy() if entropy else None)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--config", required=True)
-    ap.add_argument("--epochs", type=int, default=60)
-    ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--bs", type=int, default=16)
-    ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--limit", type=int, default=None)
-    ap.add_argument("--eval_every", type=int, default=2)
-    a = ap.parse_args()
-    dev = torch.device("cuda")
+def build(kind: str) -> nn.Module:
+    """unet: spatial context (Tessera's PASTIS protocol). linear / mlp: per pixel (1x1 convs),
+    so the prediction uses only that pixel's embedding, i.e. only what the encoder's temporal
+    input gave it."""
+    if kind == "unet":
+        return UNet()
+    if kind == "linear":
+        return nn.Conv2d(128, NC, 1)
+    if kind == "mlp":
+        return nn.Sequential(nn.Conv2d(128, 256, 1, bias=False), nn.BatchNorm2d(256), nn.ReLU(True),
+                             nn.Conv2d(256, NC, 1))
+    raise ValueError(kind)
+
+
+def train_head(kind, a, xs, cfg_dir, dev):
     torch.manual_seed(a.seed)
     gen = torch.Generator().manual_seed(a.seed)
-    name = a.config + (f"_lim{a.limit}" if a.limit else "")
-    cfg_dir = OUT / name
-    xs = {s: load(cfg_dir, s, a.limit, dev) for s in ("train", "val", "test")}
-    net = UNet().to(dev).to(memory_format=torch.channels_last)
+    out = cfg_dir / ("head" if kind == "unet" else f"head_{kind}")
+    if (out / "result.json").exists() and not a.limit:
+        print(f"{kind}: {out / 'result.json'} exists, skip"); return
+    net = build(kind).to(dev).to(memory_format=torch.channels_last)
     gm = head_gmacs(net)
-    print(f"{name}: head {sum(p.numel() for p in net.parameters()) / 1e6:.2f}M params, {gm:.1f} GMACs/patch; "
-          f"train {len(xs['train'][0])} val {len(xs['val'][0])} test {len(xs['test'][0])}", flush=True)
+    print(f"{cfg_dir.name} [{kind}]: head {sum(p.numel() for p in net.parameters()) / 1e6:.2f}M params, "
+          f"{gm:.2f} GMACs/patch", flush=True)
     opt = torch.optim.AdamW(net.parameters(), a.lr, weight_decay=1e-2)
     xtr, ytr = xs["train"]
     steps = a.epochs * ((len(xtr) + a.bs - 1) // a.bs)
@@ -149,38 +158,58 @@ def main():
             if v["miou"] > best:
                 best, best_ep = v["miou"], ep + 1
                 best_state = {k: t.detach().clone() for k, t in net.state_dict().items()}
-            print(f"== epoch {ep + 1} loss {loss.item():.3f} val mIoU {v['miou']:.4f} (best {best:.4f} @{best_ep}) "
-                  f"{time.time() - t0:.0f}s", flush=True)
+            print(f"== [{kind}] epoch {ep + 1} loss {loss.item():.3f} val mIoU {v['miou']:.4f} "
+                  f"(best {best:.4f} @{best_ep}) {time.time() - t0:.0f}s", flush=True)
     net.load_state_dict(best_state)
-    out = cfg_dir / "head"
     out.mkdir(exist_ok=True)
-    res = {"config": a.config, "limit": a.limit, "seed": a.seed, "epochs": a.epochs, "best_epoch": best_ep,
-           "head_gmacs": gm}
+    res = {"config": a.config, "head": kind, "limit": a.limit, "seed": a.seed, "epochs": a.epochs,
+           "best_epoch": best_ep, "head_gmacs": gm}
     for s in ("train", "val", "test"):
-        r, ent = evaluate(net, *xs[s], entropy=True)
-        np.save(out / f"entropy_{s}.npy", ent)
+        r, ent = evaluate(net, *xs[s], entropy=kind == "unet")
+        if kind == "unet":           # the 1.5-window configs read the UNet head's entropy
+            np.save(out / f"entropy_{s}.npy", ent)
         res[s] = {k: r[k] for k in ("miou", "overall_acc", "macro_f1", "biou")}
     st = json.load(open(cfg_dir / "test_stats.json"))
     res["test_encoder_gmacs"] = st["mean_gmacs"]
     res["test_tokens_per_px"] = st["mean_tokens"]
     res["test_window_picks"] = st["window_picks"]
     json.dump(res, open(out / "result.json", "w"), indent=1)
-    print(f"TEST {a.config}: mIoU {res['test']['miou']:.4f}  val {res['val']['miou']:.4f}  "
-          f"encoder {st['mean_gmacs']:.0f} + head {gm:.0f} GMACs/patch, {st['mean_tokens']:.1f} tokens/px", flush=True)
+    print(f"TEST {a.config} [{kind}]: mIoU {res['test']['miou']:.4f}  val {res['val']['miou']:.4f}  "
+          f"encoder {st['mean_gmacs']:.0f} + head {gm:.1f} GMACs/patch, {st['mean_tokens']:.1f} tokens/px", flush=True)
     if not a.limit:
-        CSV.parent.mkdir(parents=True, exist_ok=True)
+        csv_path = CSV if kind == "unet" else CSV.with_name(f"pastis_frozen_{kind}.csv")
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
         row = {"config": a.config, "seed": a.seed, "epochs": a.epochs, "best_epoch": best_ep,
                "val_miou": res["val"]["miou"], "test_miou": res["test"]["miou"],
                "test_acc": res["test"]["overall_acc"], "test_biou": res["test"]["biou"],
                "encoder_gmacs": st["mean_gmacs"], "head_gmacs": gm, "tokens_per_px": st["mean_tokens"],
                "window_picks": json.dumps([round(p, 3) for p in st["window_picks"]])}
-        with open(CSV, "a") as f:
+        with open(csv_path, "a") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             new = f.tell() == 0
             w = csv.DictWriter(f, fieldnames=list(row))
             if new:
                 w.writeheader()
             w.writerow(row)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--heads", default="unet,linear,mlp", help="unet (spatial) | linear | mlp (per pixel)")
+    ap.add_argument("--epochs", type=int, default=60)
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--bs", type=int, default=16)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--eval_every", type=int, default=2)
+    a = ap.parse_args()
+    dev = torch.device("cuda")
+    cfg_dir = OUT / (a.config + (f"_lim{a.limit}" if a.limit else ""))
+    xs = {s: load(cfg_dir, s, a.limit, dev) for s in ("train", "val", "test")}
+    print(f"{cfg_dir.name}: train {len(xs['train'][0])} val {len(xs['val'][0])} test {len(xs['test'][0])}", flush=True)
+    for kind in a.heads.split(","):
+        train_head(kind, a, xs, cfg_dir, dev)
 
 
 if __name__ == "__main__":
