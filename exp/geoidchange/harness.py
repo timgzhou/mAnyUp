@@ -12,6 +12,7 @@ Sequence modes (cfg.mode):
 """
 import datetime as dt
 import hashlib
+import os
 import json
 import time
 from dataclasses import asdict, dataclass
@@ -31,12 +32,17 @@ from manyup.data.datasets.geoidflood import DB_FLOOR  # noqa: E402
 from manyup.encoders.olmoearth import OlmoEarthEncoder, OlmoEarthInput, _timestamps  # noqa: E402
 from manyup.inject import MixedResOE  # noqa: E402
 
-ROOT = "/tmp/geoidchange"
+ROOT = os.environ.get("GEOIDCHANGE_ROOT", "/tmp/geoidchange")   # (GRD: data/GEOID-Flood-series-grd/cache)
+OUT = "/scratch/timz/mAnyUp/results/geoidchange"   # (logs survive the node)
 NODATA = -32768
 CE_W = (0.5459, 1.4541)
 INP = OlmoEarthInput({"S1": "sentinel1"})
 BAND = INP._band_index("S1", ("VV", "VH"))
-WINDOW, MARGIN, BEFORE = 183, 12, 14
+# 2026-11-03: before this, one-band "nodata" (GRD VH <= -50 dB, 63-80% on water / flood labels)
+# was filled with the frame median, i.e. the darkest water turned bright. GEOIDCHANGE_DARK_FLOOR=0
+# restores that (the grdfix_* / grdmix_* / grdwarm_* / gsel_* runs used it).
+DARK_FLOOR = os.environ.get("GEOIDCHANGE_DARK_FLOOR", "1") == "1"
+WINDOW, MARGIN, BEFORE =int(os.environ.get("GEOIDCHANGE_WINDOW", 183)), 12, 14
 
 
 @dataclass
@@ -50,8 +56,14 @@ class Cfg:
     time: str = "index"     # index: OlmoEarth's 0, 1, ..; days: days since first frame / 6
     pool: str = "mean"
     ctx: int = 0
+    align: int = 0          # 1: RTC frames shifted onto GEOID's grid (exp.geoidchange.align)
+    geoid: int = 0          # pair, positives: 1 = RTC history + GEOID's GRD (pre, post);
+                            # 2 = RTC history + GEOID's GRD post (no GRD pre)
     comp: int = 0           # pair: the reference frame = mean dB of the K dates up to it
     neg_after: int = 0      # 1: pairs after the post date are negatives too
+    head: str = "diff"      # diff: head(late - ref); water: per-date water, flood = new water
+    wl: float = 1.0         # water head: weight of the per-date water loss
+    fl: float = 1.0         # water head: weight of the derived flood loss
     ref: str = "prev"       # head on (late - prev frame) | (late - mean of all earlier frames)
     epochs: int = 3
     lr: float = 1e-3
@@ -69,8 +81,9 @@ def month_key(d):
 
 
 class Chips:
-    def __init__(self, split):
+    def __init__(self, split, align=False):
         self.split = split
+        self.shift = json.load(open(f"{ROOT}/{split}.shift.json")) if align else None
         self.recs = json.load(open(f"{ROOT}/{split}.json"))
         self.X = np.memmap(f"{ROOT}/{split}.x", dtype=np.int16, mode="r").reshape(-1, 2, 64, 64)
         self.Y = np.load(f"{ROOT}/{split}.y.npy", mmap_mode="r")
@@ -103,17 +116,43 @@ class Chips:
         a = np.stack([self.X[off + j] for j in idx]).astype(np.float32)
         ok = a != NODATA
         a = a / 100
+        if DARK_FLOOR:      # GRD uint16 has 0 = nodata AND <= -50 dB: a pixel missing in one band
+            one = ok.any(1, keepdims=True) & ~ok          # only, valid in the other, is clipped
+            a[one] = DB_FLOOR                             # dark (mostly water), not missing
+            ok = ok | one
         for t in range(len(a)):
             for b in range(2):
                 bad = ~ok[t, b]
                 if bad.any():
                     a[t, b][bad] = np.median(a[t, b][~bad]) if (~bad).any() else DB_FLOOR
+        if self.shift is not None:          # onto GEOID's grid: R(y + dy, x + dx)
+            from scipy.ndimage import shift as nd_shift
+            dy, dx = self.shift.get(self.recs[i]["chip"], (0, 0, 0, 0))[:2]
+            if np.isfinite(dy) and np.isfinite(dx) and (dy or dx):
+                a = nd_shift(a, (0, 0, -dy, -dx), order=1, mode="nearest")
         return a, ok.all(1)
 
     def good(self, i, idx):
         """Of dates idx, those with >= 90% valid pixels."""
         off = self.recs[i]["off"]
         return np.array([j for j in idx if (self.X[off + j, 0] != NODATA).mean() >= 0.9], dtype=int)
+
+
+def geoid_sequence(c, i, w, days, ctx, mode):
+    """The last ctx + 1 usable RTC dates before the event - 5 d (anywhere in the cached year),
+    GEOID's own GRD pre at its date (mode 1), sorted, then GEOID's GRD post -> (frames, days)."""
+    r = c.recs[i]
+    g = np.asarray(c.G[i], np.float32)
+    g = np.where(g != NODATA, g / 100, DB_FLOOR)                 # (2 dates, 2, 64, 64)
+    allw = np.nonzero(r["day"] < r["event"] - 5)[0][-(ctx + 1) * 2:] if ctx >= 0 else []
+    hist = c.good(i, allw)[-(ctx + 1):] if len(allw) else np.array([], int)
+    a = c.frames(i, hist)[0] if len(hist) else np.zeros((0, 2, 64, 64), np.float32)
+    d = r["day"][hist]
+    if mode == 1 or not len(hist):                               # (nothing usable: GRD pre)
+        a, d = np.concatenate([a, g[:1]]), np.concatenate([d, [r["pre"]]])
+        o = np.argsort(d, kind="stable")
+        a, d = a[o], d[o]
+    return np.concatenate([a, g[1:]]), np.concatenate([d, [r["post"]]])
 
 
 def pool_months(a, ok, days, pool):
@@ -135,6 +174,7 @@ class Train(Dataset):
         self.c, self.cfg = chips, cfg
         rng = np.random.default_rng(cfg.seed)
         self.ids = rng.permutation(len(chips.recs))[:cfg.train_n]
+        self.ids = np.array([i for i in self.ids if chips.recs[i]["A"] >= 2])   # (no series)
 
     def __len__(self):
         return len(self.ids)
@@ -187,6 +227,10 @@ class Train(Dataset):
             ai = int(rng.choice(neg)); b = ai + 1; lab = 0
         else:
             ai, b, lab = 0, min(1, len(w) - 1), -1
+        if cfg.geoid and lab == 1:
+            a, d = geoid_sequence(c, i, w, days, cfg.ctx, cfg.geoid)
+            T = len(d)
+            return a, d, np.array([[T - 2, T - 1]]), np.array([lab]), y
         if cfg.comp:
             idx = list(range(max(0, ai - cfg.comp + 1), ai + 1)) + [b]
             a, ok = c.frames(i, w[idx])
@@ -198,6 +242,32 @@ class Train(Dataset):
         return a, days[idx], np.array([[T - 2, T - 1]]), np.array([lab]), y
 
 
+def wcode(days, r):
+    """Per frame: 1 = before the event (water = permanent water), 2 = the post date (permanent
+    water + flood), 0 = unknown."""
+    d = np.asarray(days)
+    return np.where(d == r["post"], 2, np.where(d < r["event"] - BEFORE, 1, 0))
+
+
+class WithCodes(Dataset):
+    """Train items + each frame's water-label code (bi: pre 1, post 2)."""
+
+    def __init__(self, base):
+        self.base = base
+
+    def __len__(self):
+        return len(self.base)
+
+    def __getitem__(self, k):
+        it = self.base[k]
+        r = self.base.c.recs[int(self.base.ids[k])]
+        wc = np.array([1, 2]) if self.base.cfg.mode == "bi" else wcode(it[1], r)
+        if self.base.cfg.comp and len(it[1]) == 2:      # a composite reference: its last date
+            wc[0] = 1 if it[1][0] < r["event"] - BEFORE else 0
+        y3 = np.asarray(self.base.c.Y[int(self.base.ids[k])]).astype(np.int64)
+        return (*it, wc, y3)
+
+
 def collate(items):
     B, T = len(items), max(len(it[1]) for it in items)
     P = max(len(it[2]) for it in items)
@@ -207,12 +277,19 @@ def collate(items):
     pairs = np.full((B, P, 2), -1)
     lab = np.full((B, P), -1)
     y = np.stack([it[4] for it in items])
-    for b, (a, d, p, l, _) in enumerate(items):
+    wc = np.zeros((B, T), np.int64)
+    y3 = np.full((B, 64, 64), 255, np.int64)
+    for b, it in enumerate(items):
+        if len(it) > 5:
+            wc[b, :len(it[5])] = it[5]
+            y3[b] = it[6]
+    for b, (a, d, p, l, _, *rest) in enumerate(items):
         x[b, :len(d)], days[b, :len(d)], valid[b, :len(d)] = a, d, True
         days[b, len(d):] = d[-1]
         pairs[b, :len(p)], lab[b, :len(p)] = p, l
     return to_sample(x, days, valid), torch.from_numpy(days), torch.from_numpy(valid), \
-        torch.from_numpy(pairs), torch.from_numpy(lab), torch.from_numpy(y)
+        torch.from_numpy(pairs), torch.from_numpy(lab), torch.from_numpy(y), torch.from_numpy(wc), \
+        torch.from_numpy(y3)
 
 
 def to_sample(x, days, valid):
@@ -226,14 +303,17 @@ def to_sample(x, days, valid):
 
 
 class Net(nn.Module):
-    def __init__(self, ps, time_mode="index", ref="prev"):
+    def __init__(self, ps, time_mode="index", ref="prev", head="diff"):
         super().__init__()
         enc = OlmoEarthEncoder(MODEL_SIZE_TO_ID["tiny"], INP, 16, 64, name="tiny").encoder
         self.mix = MixedResOE(enc, 0, "center", ps)
         self.ps, self.time_mode, self.ref = ps, time_mode, ref
-        self.head = nn.Linear(enc.embedding_size, 2 * ps * ps)
+        self.kind = head
+        self.head = nn.Linear(enc.embedding_size, (2 if head == "diff" else 1) * ps * ps)
         nn.init.zeros_(self.head.weight)
-        self.head.bias.data[0::2] = 0.0
+        if head == "water":
+            self.head.bias.data[:] = -2.0       # water is the minority
+        self.last_w = None
 
     def encode(self, s, days, valid):
         s = s._replace(**{k: v.cuda(non_blocking=True) for k, v in s._asdict().items()
@@ -246,11 +326,30 @@ class Net(nn.Module):
             x, _ = self.mix.tail_multi(p, [])
         return p.pooled(x).float()                                          # (B, T, h, w, D)
 
+    def water(self, f):
+        """(B, T, h, w, D) -> (B, T, 64, 64) water logits, one map per date."""
+        return rearrange(self.head(f), "b t h w (i j) -> b t (h i) (w j)", i=self.ps, j=self.ps)
+
     def pairs(self, f, pairs, valid=None):
-        """(B, T, h, w, D), (B, P, 2) -> (B, P, 2, 64, 64) logits (pad pairs: garbage)."""
+        """(B, T, h, w, D), (B, P, 2) -> (B, P, 2, 64, 64) logits (pad pairs: garbage).
+        water head: log of [1 - p, p], p = P(water at late) x P(no water at the reference)."""
         B = f.shape[0]
         p = pairs.cuda().clamp(min=0)
         bi = torch.arange(B, device=f.device)[:, None]
+        if self.kind == "water":
+            w = self.water(f).float()
+            self.last_w = w
+            late = F.logsigmoid(w[bi, p[..., 1]])
+            if self.ref == "max":           # never water at any earlier date (one pair per seq)
+                T = f.shape[1]
+                m = torch.arange(T, device=f.device)[None] < p[:, 0, 1, None]
+                if valid is not None:
+                    m = m & valid.cuda()
+                ref = w.masked_fill(~m[:, :, None, None], -1e4).amax(1)[:, None]
+            else:
+                ref = w[bi, p[..., 0]]
+            lp = late + F.logsigmoid(-ref)
+            return torch.stack([torch.log1p(-lp.exp().clamp(max=1 - 1e-6)), lp], 2)
         d = f[bi, p[..., 1]] - f[bi, p[..., 0]]
         if self.ref == "mean":              # (one pair per sequence: ctx modes)
             T = f.shape[1]
@@ -262,6 +361,20 @@ class Net(nn.Module):
             d = f[bi, p[..., 1]] - ref[:, None]
         return rearrange(self.head(d), "b q h w (c i j) -> b q c (h i) (w j)",
                          c=2, i=self.ps, j=self.ps)
+
+
+def water_loss(w, wc, y):
+    """w (B, T, 64, 64) logits; wc (B, T) codes; y (B, 64, 64) 3-class (255 unlabelled)."""
+    y = y.cuda()
+    wc = wc.cuda()
+    b, t = (wc > 0).nonzero(as_tuple=True)
+    if not len(b):
+        return 0.0
+    yy = y[b]
+    tgt = torch.where(wc[b, t][:, None, None] == 2, (yy == 1) | (yy == 2), yy == 1).float()
+    ok = (yy != 255).float()
+    l = F.binary_cross_entropy_with_logits(w[b, t], tgt, reduction="none")
+    return (l * ok).sum() / ok.sum().clamp(min=1)
 
 
 def loss_fn(logits, lab, y, neg_w):
@@ -285,8 +398,9 @@ def loss_fn(logits, lab, y, neg_w):
 
 def train(cfg: Cfg):
     torch.manual_seed(cfg.seed)
-    net = Net(cfg.ps, cfg.time, cfg.ref).cuda()
-    ds = Train(Chips("train"), cfg)
+    net = Net(cfg.ps, cfg.time, cfg.ref, cfg.head).cuda()
+    chips = Chips("train", cfg.align)
+    ds = WithCodes(Train(chips, cfg))
     bs = cfg.series_bs if cfg.mode in ("series",) else cfg.bs
     dl = DataLoader(ds, batch_size=bs, shuffle=True, num_workers=7, collate_fn=collate,
                     drop_last=True, persistent_workers=True, pin_memory=True)
@@ -301,10 +415,12 @@ def train(cfg: Cfg):
                 g["lr"] = cfg.lr * 0.1
         net.train()
         ls, n = 0.0, 0
-        for s, days, valid, pairs, lab, y in dl:
+        for s, days, valid, pairs, lab, y, wc, y3b in dl:
             f = net.encode(s, days, valid)
             logits = net.pairs(f, pairs, valid)
             loss = loss_fn(logits, lab, y, cfg.neg_w)
+            if cfg.head == "water":
+                loss = cfg.fl * loss + cfg.wl * water_loss(net.last_w, wc, y3b)
             if not torch.is_tensor(loss):
                 continue
             opt.zero_grad(set_to_none=True)
@@ -454,6 +570,6 @@ def report(net, cfg, split="test", scored=None):
 
 
 def log(cfg, res):
-    with open(f"{ROOT}/results.jsonl", "a") as f:
+    with open(f"{OUT}/results.jsonl", "a") as f:
         f.write(json.dumps({"cfg": asdict(cfg), **res}) + "\n")
     print(json.dumps({"name": cfg.name, **res}), flush=True)
