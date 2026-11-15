@@ -12,8 +12,11 @@ Configurations
              one more to the frac(n) share of pixels with the highest entropy of the coarse
              model's prediction (the fix-<c> head, exp.tessera.head); the threshold is that
              quantile on val (on train for the train split), as OlmoEarth MiSTR's 1.5 seasons
-      pick   attn     the windows the coarse pass's readout attends to most (S2 + S1 pool
+      pick   attn     the windows the coarse pass's pool attends to most (S2 + S1 pool
                       weights summed per window) -- MiSTR's time selection
+             tattn    the same with task-tuned pool queries (exp.tessera.pooltune; frozen
+                      encoder, only the queries + a per-pixel head trained on the coarse pass);
+                      selection only, the embedding keeps the pretrained pool
              low      the least attended (control)        rand   uniformly at random
              fix<j>   window j for every pixel             fixattn  the n windows with the
                       highest mean attention over the train split (one ranking for all pixels)
@@ -59,7 +62,7 @@ class Cfg:
     def parse(cls, s: str) -> "Cfg":
         if s.startswith("fix-"):
             return cls(s, s[4:])
-        m = re.fullmatch(r"(sea|mon)>(mon|semi|raw)-b([\d.]+)-(attn|low|rand|fix\d+|fixattn)(-joint)?", s)
+        m = re.fullmatch(r"(sea|mon)>(mon|semi|raw)-b([\d.]+)-(attn|tattn|low|rand|fix\d+|fixattn)(-joint)?", s)
         if not m:
             raise ValueError(f"bad config {s!r}")
         return cls(s, m[1], m[2], float(m[3]), m[4], bool(m[5]))
@@ -73,12 +76,19 @@ class Cfg:
         return 4 if self.coarse == "sea" else 12
 
 
-def window_scores(coarse_tok, cp, W):
-    """(P, W) summed pool weight of each window's coarse tokens (S2 + S1), and (P, W) present."""
+# tattn: task-tuned pool queries per coarse level (exp.tessera.pooltune), [(w, b) S2, (w, b) S1]
+_TUNED: dict = {}
+
+
+def window_scores(coarse_tok, cp, W, tuned=None):
+    """(P, W) summed pool weight of each window's coarse tokens (S2 + S1). tuned: score with
+    task-tuned queries instead of the pretrained ones (the embedding itself is unchanged)."""
     P = cp[0].logits.shape[0]
     s = torch.zeros(P, W, device=cp[0].logits.device)
-    for tok, p in zip(coarse_tok, cp):
-        w = torch.softmax(p.logits, 1)
+    for i, (tok, p) in enumerate(zip(coarse_tok, cp)):
+        lg = p.logits if tuned is None else \
+            (p.h.float() @ tuned[i][0].T + tuned[i][1])[..., 0].masked_fill(~p.valid, tm.NEG)
+        w = torch.softmax(lg, 1)
         s.index_add_(1, tok.win, w)
     return s
 
@@ -86,7 +96,7 @@ def window_scores(coarse_tok, cp, W):
 def select(cfg: Cfg, score, avail, unc_extra, fixattn_rank, gen):
     """(P, W) bool windows each pixel re-encodes."""
     P, W = score.shape
-    if cfg.pick == "attn":
+    if cfg.pick in ("attn", "tattn"):
         key = score
     elif cfg.pick == "low":
         key = -score
@@ -126,7 +136,8 @@ def encode_chunk(m, cfg: Cfg, toks, sl, unc_extra, fixattn_rank, gen, dims):
     macs = sum(tm.macs_tokens(dims, C[mo], n, n) for mo, n in zip(mods, nc)) + tm.macs_reducer(dims)
     P = cv[0].shape[0]
     W = cfg.W
-    score = window_scores(c_tok, cp, W) if cfg.coarse in ("sea", "mon") else None
+    score = window_scores(c_tok, cp, W, _TUNED.get(cfg.coarse) if cfg.pick == "tattn" else None) \
+        if cfg.coarse in ("sea", "mon") else None
     nf_tot = torch.zeros(P, device=cv[0].device)
     picks = torch.zeros(W, device=cv[0].device)
     if cfg.fine is None:
@@ -183,6 +194,9 @@ def run(cfg: Cfg, split: str, m, dims, device, limit=None, workers=6, seed=0):
     if cfg.pick == "fixattn":
         st = json.load(open(OUT / (f"fix-{cfg.coarse}" + (f"_lim{limit}" if limit else "")) / "train_stats.json"))
         fixattn_rank = torch.as_tensor(np.argsort(-np.asarray(st["window_attention"])), device=device)
+    if cfg.pick == "tattn":
+        q = torch.load(OUT / f"pooltune_{cfg.coarse}" / "query.pt", map_location=device)
+        _TUNED[cfg.coarse] = [(q["s2_w"].float(), q["s2_b"].float()), (q["s1_w"].float(), q["s1_b"].float())]
     gen = torch.Generator(device=device).manual_seed(seed)
     loader = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=workers, prefetch_factor=4)
     stats = {"config": cfg.name, "split": split, "gmacs": [], "coarse_tokens": [], "fine_tokens": [],
