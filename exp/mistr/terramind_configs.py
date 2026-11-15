@@ -30,9 +30,9 @@ BATCH = {("fixed", 2, "month"): 16}     # (S2Tmon at 32 needs > 44 GB: L40S out 
 # hours per run, generous (links = ceil(1.5 h / 2.4); spare links exit at once). PASTIS from the
 # TerraMind runs and smoke tests; the other datasets are data-bound, from their OlmoEarth runs
 HOURS = {"pastis": {16: 1, 12: 1, 8: 1, 6: 1.5, 4: 3, 2: 4},
-         "planteur": {16: 1, 12: 1, 8: 1.5, 6: 2, 4: 3},      # (TerraMind round 5: S16 .4 h)
-         "biomassters": {16: 2, 12: 2, 8: 2.5, 6: 3, 4: 4.5},  # (round 5: S16 1.2 h, 20 ep)
-         "yieldsat_raw": {16: 1, 12: 1, 8: 1.5, 6: 2, 4: 3}}   # (round 5: S16 .45 h)
+         "planteur": {16: 1, 12: 1, 8: 1.5, 6: 2, 4: 3, 2: 4},      # (TerraMind round 5: S16 .4 h)
+         "biomassters": {16: 2, 12: 2, 8: 2.5, 6: 3, 4: 4.5, 2: 7},  # (round 5: S16 1.2 h, 20 ep)
+         "yieldsat_raw": {16: 1, 12: 1, 8: 1.5, 6: 2, 4: 3, 2: 4}}   # (round 5: S16 .45 h)
 MON_X = 2.0                              # monthly series: ~2-3x the tokens
 
 

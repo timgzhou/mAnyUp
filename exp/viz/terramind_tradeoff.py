@@ -39,7 +39,8 @@ NAME = re.compile(r"^(?P<kind>fixed|mistr)_(?P<tk>[a-z_]+?)_S(?P<ps>\d+)T(?P<t>s
                   r"_terramind_tiny_ep\d+_seed0_[0-9a-f]{8}$")
 PANELS = [   # task, title, T of every token, metric, lower is better
     ("pastis", "PASTIS, season series", "sea", "mIoU", False),
-    ("pastis", "PASTIS, month series", "mon", "mIoU", False),
+    # (PASTIS month series dropped from the figure 2026-11-14: it repeats the season panel, and
+    # the other datasets have no month runs; its runs stay in results/pastis/mistr.csv)
     ("planteur", "PLANTEUR, season series", "sea", "mIoU", False),
     ("biomassters", "BioMassters, season series", "sea", "RMSE", True),
     ("yieldsat_raw", "YieldSAT, season series", "sea", "RMSE", True),
@@ -110,17 +111,17 @@ PAPER_PAIRS = [(16, "c8"), (12, "c12p6"), (8, "c4"), (6, "c6p3"), (4, "c4p2")]
 
 
 def paper():
-    """The appendix figure in fig 03's style (exp.viz.datasets_tradeoff.draw_paper): a 2 x 3
+    """The appendix figure in fig 03's style (exp.viz.datasets_tradeoff.draw_paper): a 2 x 2
     grid across the CVPR text width, Times text, STIX maths, TrueType fonts, lone stars, the fixed
-    curves' two ends named, MiSTR's pairs (colour) and the fixed baselines in legends in the sixth cell."""
+    curves' two ends named, MiSTR's pairs (colour) and the fixed baselines in legends below."""
     global K, LABEL_PT, STAR
     K, LABEL_PT, STAR = 0.55, 7.5, 10
     with plt.rc_context({"font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
                          "xtick.labelsize": 8, "ytick.labelsize": 8,
                          "font.family": ["Liberation Serif", "DejaVu Sans"],
                          "mathtext.fontset": "stix", "pdf.fonttype": 42}):
-        # (2 x 3 grid: five panels, the legends in the sixth cell)
-        fig, grid = plt.subplots(2, 3, figsize=(6.875, 6.2), facecolor=rp.SURFACE)
+        # (2 x 2 grid, the legends side by side below it)
+        fig, grid = plt.subplots(2, 2, figsize=(6.875, 7.0), facecolor=rp.SURFACE)
         axes = grid.flat[:len(PANELS)]
         for i, (ax, spec) in enumerate(zip(axes, PANELS)):
             ax.set_facecolor(rp.SURFACE)
@@ -130,33 +131,37 @@ def paper():
             ax.set_xlim(lo, hi * 2.4)       # (room for the end labels)
             ax.xaxis.set_major_locator(LogLocator(base=10, numticks=12))
             ax.xaxis.set_minor_formatter(NullFormatter())
-            ax.tick_params(labelsize=7.5)
+            ax.tick_params(labelsize=8)
             ax.set_xlabel("GMACs per sample")
-            if i % 3 == 0:
+            if i % 2 == 0:
                 ax.set_ylabel("test metric $\\rightarrow$")
             name, sub = PAPER_TITLE[(spec[0], spec[2])]
             ax.set_title(name, loc="left", fontweight="bold", pad=13)
             ax.text(0, 1.02, sub, fontsize=8, transform=ax.transAxes, va="bottom")
-        cell = grid.flat[-1]
-        cell.axis("off")
+        fig.subplots_adjust(left=0.09, right=0.98, bottom=0.14, top=0.95, wspace=0.25,
+                            hspace=0.35)
         star = dict(marker="*", ls="none", ms=11 * K, mew=0)
         h = [plt.Line2D([], [], color=PAIR_COL.get(k, S4S2_COL), **star) for k in PAPER_PAIRS]
         lab = [rf"$S_{{{ps}}}$ & $S_{{{int(g[1:].split('p')[-1])}}}$" if "p" in g
                else rf"$S_{{{ps}}}$ & $S_{{{g[1:]}}}$" for ps, g in PAPER_PAIRS]
-        leg = cell.legend(h, lab, loc="upper left", bbox_to_anchor=(0.02, 1.0), ncol=2,
-                          frameon=False, title="\u2605 MiSTR TerraMind (ours)",
+        leg = fig.legend(h, lab, loc="upper left", borderaxespad=0, ncol=3, frameon=False,
+                         title="\u2605 MiSTR TerraMind (ours)",
+                         title_fontproperties={"weight": "bold"}, alignment="left",
+                         handlelength=1.2, columnspacing=1.2)
+        fig.add_artist(leg)
+        h = [plt.Line2D([], [], color=rp.INK, marker=FAM["sea"][1], ms=7 * K, ls=FAM["sea"][0],
+                        lw=1.2 * K, mfc=rp.SURFACE, alpha=0.75)]
+        leg2 = fig.legend(h, ["seasonal inputs"], loc="upper left", borderaxespad=0,
+                          frameon=False, title="fixed-res TerraMind",
                           title_fontproperties={"weight": "bold"}, alignment="left",
-                          handlelength=1.2, columnspacing=1.2)
-        cell.add_artist(leg)
-        h = [plt.Line2D([], [], color=rp.INK, marker=FAM[f][1], ms=7 * K, ls=FAM[f][0],
-                        lw=1.2 * K, mfc=rp.INK if FAM[f][2] else rp.SURFACE, alpha=0.75)
-             for f in ("sea", "mon")]
-        cell.legend(h, ["seasonal inputs", "monthly inputs"], loc="upper left",
-                    bbox_to_anchor=(0.02, 0.45), frameon=False, title="fixed-res TerraMind",
-                    title_fontproperties={"weight": "bold"}, alignment="left",
-                    handlelength=2.6)
-        fig.subplots_adjust(left=0.08, right=0.99, bottom=0.07, top=0.94, wspace=0.35,
-                            hspace=0.45)
+                          handlelength=2.6)
+        r = fig.canvas.get_renderer()
+        to_fig = fig.transFigure.inverted()
+        span = to_fig.transform_bbox(Bbox.union([ax.get_tightbbox(r) for ax in axes]))
+        w1, w2 = (to_fig.transform_bbox(lg.get_window_extent(r)).width for lg in (leg, leg2))
+        left = (span.x0 + span.x1 - w1 - 0.06 - w2) / 2
+        leg.set_bbox_to_anchor((left, span.y0 - 0.015), transform=fig.transFigure)
+        leg2.set_bbox_to_anchor((left + w1 + 0.06, span.y0 - 0.015), transform=fig.transFigure)
         fig.savefig(PAPER_OUT, facecolor=rp.SURFACE, bbox_inches="tight", pad_inches=0.02)
         plt.close(fig)
     K, LABEL_PT, STAR = 1.0, None, 13
