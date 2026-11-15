@@ -20,6 +20,9 @@ Configurations
              low      the least attended (control)        rand   uniformly at random
              fix<j>   window j for every pixel             fixattn  the n windows with the
                       highest mean attention over the train split (one ranking for all pixels)
+      n < 1  spatial selection too: only the frac(n) most uncertain pixels re-encode a window
+             (b0.25 = top 25 % of pixels by coarse-prediction entropy, global val threshold)
+      rpx    the extra window goes to random pixels instead (control for the entropy pick)
       joint  re-encode [coarse tokens of the other windows, fine tokens] as one sequence
              (default one-way: fine tokens read the cached coarse tokens and each other,
              coarse tokens unchanged, the pool reads both; cost = coarse + fine only)
@@ -57,15 +60,16 @@ class Cfg:
     n: float = 0.0
     pick: str = "attn"
     joint: bool = False
+    rpx: bool = False           # fractional n: the extra window to RANDOM pixels (control)
 
     @classmethod
     def parse(cls, s: str) -> "Cfg":
         if s.startswith("fix-"):
             return cls(s, s[4:])
-        m = re.fullmatch(r"(sea|mon)>(mon|semi|raw)-b([\d.]+)-(attn|tattn|low|rand|fix\d+|fixattn)(-joint)?", s)
+        m = re.fullmatch(r"(sea|mon)>(mon|semi|raw)-b([\d.]+)-(attn|tattn|low|rand|fix\d+|fixattn)(-rpx)?(-joint)?", s)
         if not m:
             raise ValueError(f"bad config {s!r}")
-        return cls(s, m[1], m[2], float(m[3]), m[4], bool(m[5]))
+        return cls(s, m[1], m[2], float(m[3]), m[4], bool(m[6]), bool(m[5]))
 
     @property
     def win_key(self):          # which index of a token names its coarse window
@@ -184,7 +188,7 @@ def run(cfg: Cfg, split: str, m, dims, device, limit=None, workers=6, seed=0):
     tgt = None if tgt_path.exists() else np.zeros((len(ds), 128, 128), np.int16)
     # uncertainty (fractional n): entropy of the fix-<coarse> head's prediction
     unc = thr = None
-    if cfg.fine and cfg.n != math.floor(cfg.n):
+    if cfg.fine and cfg.n != math.floor(cfg.n) and not cfg.rpx:
         frac = cfg.n - math.floor(cfg.n)
         src = OUT / (f"fix-{cfg.coarse}" + (f"_lim{limit}" if limit else "")) / "head"
         unc = np.load(src / f"entropy_{split}.npy", mmap_mode="r")
@@ -209,6 +213,8 @@ def run(cfg: Cfg, split: str, m, dims, device, limit=None, workers=6, seed=0):
         toks = {(lv, mo): pt.level(lv, mo) for lv in levels for mo in ("S2", "S1A")}
         P = pt.hw[0] * pt.hw[1]
         ue = None
+        if cfg.fine and cfg.rpx:
+            ue = torch.rand(P, device=device, generator=gen) < (cfg.n - math.floor(cfg.n))
         if unc is not None:
             ue = torch.as_tensor(np.asarray(unc[i], dtype=np.float32).reshape(-1) > thr, device=device)
         es, ms, ncs, nfs = [], 0.0, 0.0, 0.0
