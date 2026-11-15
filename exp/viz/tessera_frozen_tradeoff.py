@@ -1,0 +1,118 @@
+"""Frozen Tessera-v2-small on PASTIS: test mIoU vs GMACs, fixed temporal resolution vs MiSTR
+(time-only, per-pixel window selection), one panel per head trained on the cached embeddings.
+
+    python -m exp.viz.tessera_frozen_tradeoff     -> figures/tessera_frozen_tradeoff.png
+
+Reads results/tessera/pastis_frozen{,_mlp,_linear}.csv (exp.tessera.head). x = encoder + head
+GMACs per 128 px patch (the head is the same for every point of a panel). Drawn:
+  fixed       grey: composites sea -> mon -> semi -> raw (filled, solid) and K evenly spaced
+              raw frames uni8 -> 16 -> 24 -> raw (hollow, dashed)
+  per pair    colour = coarse > fine (sea>mon, sea>raw, mon>raw)
+    attn      solid line, circles: pretrained-pool selection at 1 / 1.5 / 2 (/3) windows per px
+    tattn     dashed line, diamonds: task-tuned pool queries (exp.tessera.pooltune), if present
+    fixed win dotted line, hollow squares: the same windows for every pixel (the train-split
+              attention ranking; for sea that is Jul-Sep at 1 window)
+    random    x: one random window per pixel
+"""
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.ticker  # noqa: E402
+import pandas as pd  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
+
+RES = Path("results/tessera")
+OUT = Path("figures/tessera_frozen_tradeoff.png")
+HEADS = [("unet", "UNet head (spatial context)", "pastis_frozen.csv"),
+         ("mlp", "per-pixel MLP head", "pastis_frozen_mlp.csv"),
+         ("linear", "per-pixel linear head", "pastis_frozen_linear.csv")]
+PAIRS = ["sea>mon", "sea>raw", "mon>raw"]
+COL = dict(zip(PAIRS, plt.get_cmap("Set2").colors[:3]))
+FIXED_LABEL = {"sea": "sea", "mon": "mon", "semi": "½-mon", "raw": "raw",
+               "uni8": "8", "uni16": "16", "uni24": "24"}
+GREY = "0.45"
+
+
+def load(fname):
+    df = pd.read_csv(RES / fname).drop_duplicates("config", keep="last")
+    df["gmacs"] = df.encoder_gmacs + df.head_gmacs
+    return df.set_index("config")
+
+
+def series(df, pair, pick, budgets):
+    rows = [(b, df.loc[f"{pair}-b{b}-{pick}"]) for b in budgets if f"{pair}-b{b}-{pick}" in df.index]
+    return [b for b, _ in rows], [r.gmacs for _, r in rows], [r.test_miou for _, r in rows]
+
+
+def fixed_window(df, pair):
+    """the windows of the train-split attention ranking, the same for every pixel."""
+    keys = ([f"{pair}-b1-fix3", f"{pair}-b2-fixattn"] if pair.startswith("sea")
+            else [f"{pair}-b{b}-fixattn" for b in (1, 2, 3)])
+    keys = [k for k in keys if k in df.index]
+    return [df.loc[k].gmacs for k in keys], [df.loc[k].test_miou for k in keys]
+
+
+def panel(ax, df, title):
+    fx = df[df.index.str.startswith("fix-")].sort_values("gmacs")
+    comp = fx.loc[[c for c in ("fix-sea", "fix-mon", "fix-semi", "fix-raw") if c in fx.index]]
+    uni = fx.loc[[c for c in ("fix-uni8", "fix-uni16", "fix-uni24", "fix-raw") if c in fx.index]]
+    ax.plot(comp.gmacs, comp.test_miou, "-", color=GREY, lw=1.2, zorder=1)
+    ax.plot(uni.gmacs, uni.test_miou, "--", color=GREY, lw=1, zorder=1)
+    for cfg, r in fx.iterrows():
+        lv = cfg[4:]
+        hollow = lv.startswith("uni")
+        ax.plot(r.gmacs, r.test_miou, "o", ms=5, mec=GREY, mfc="white" if hollow else GREY, zorder=2)
+        ax.annotate(FIXED_LABEL.get(lv, lv), (r.gmacs, r.test_miou), xytext=(3, -9),
+                    textcoords="offset points", fontsize=7, color="0.35")
+    budgets = ("1", "1.5", "2", "3")
+    for pair in PAIRS:
+        c = COL[pair]
+        bs, x, y = series(df, pair, "attn", budgets)
+        ax.plot(x, y, "-o", color=c, lw=1.6, ms=5, zorder=4)
+        for b, xi, yi in zip(bs, x, y):
+            ax.annotate(b, (xi, yi), xytext=(-4, 5), textcoords="offset points", fontsize=6.5, color=c)
+        _, x, y = series(df, pair, "tattn", budgets)
+        if x:
+            ax.plot(x, y, "--D", color=c, lw=1.4, ms=4.5, zorder=4)
+        x, y = fixed_window(df, pair)
+        ax.plot(x, y, ":s", color=c, lw=1.2, ms=5, mfc="white", zorder=3)
+        k = f"{pair}-b1-rand"
+        if k in df.index:
+            ax.plot(df.loc[k].gmacs, df.loc[k].test_miou, "x", color=c, ms=6, mew=1.5, zorder=3)
+    ax.set_xscale("log")
+    ax.set_xticks([500, 1000, 2000, 3000, 5000])
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax.set_title(title, fontsize=10)
+    ax.set_xlabel("GMACs per 128 px patch (encoder + head)")
+    ax.grid(True, which="major", color="0.9", lw=0.6)
+    ax.spines[["top", "right"]].set_visible(False)
+
+
+def main():
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.8))
+    for ax, (_, title, f) in zip(axes, HEADS):
+        panel(ax, load(f), title)
+    axes[0].set_ylabel("test mIoU")
+    style = [Line2D([], [], color=GREY, marker="o", lw=1, label="fixed: composites (sea / mon / ½-mon) → raw"),
+             Line2D([], [], color=GREY, marker="o", mfc="white", ls="--", lw=1, label="fixed: K evenly spaced frames → raw"),
+             Line2D([], [], color="k", marker="o", lw=1.6, label="MiSTR, pretrained-pool attention (windows/px)"),
+             Line2D([], [], color="k", marker="D", ls="--", lw=1.4, label="MiSTR, task-tuned pool attention"),
+             Line2D([], [], color="k", marker="s", mfc="white", ls=":", lw=1.2, label="same windows for every pixel"),
+             Line2D([], [], color="k", marker="x", lw=0, mew=1.5, label="random window per pixel")]
+    pairs = [Line2D([], [], color=COL[p], lw=3, label=p.replace(">", " → ")) for p in PAIRS]
+    fig.legend(handles=style + pairs, loc="lower center", ncol=5, fontsize=8, frameon=False,
+               bbox_to_anchor=(0.5, -0.02))
+    fig.suptitle("Frozen Tessera-v2-small on PASTIS: fixed temporal resolution vs MiSTR (time only, per pixel); "
+                 "test mIoU, 1 seed", fontsize=11)
+    fig.tight_layout(rect=(0, 0.1, 1, 0.95))
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(OUT, dpi=160, bbox_inches="tight")
+    print(f"Wrote {OUT}")
+
+
+if __name__ == "__main__":
+    main()
