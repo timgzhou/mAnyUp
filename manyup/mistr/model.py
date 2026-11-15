@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import torch
 from torch import nn
 
+import manyup.mistr as _pkg     # (FAST, read at call time)
 from exp.common.config import MODEL_SIZE_TO_ID
 from exp.common.heads import Pa2PxHead
 from exp.common.tasks import Task
@@ -141,7 +142,8 @@ class MiSTR(nn.Module):
             p = plans[0]
             off = not p.on_grid or self.lo
             return self.readout(self.head.linear, lr_F, season, present, hr_F,
-                                (p.b, p.t, p.y, p.x), logw, torch.ones_like(p.b),
+                                (p.b, p.t, p.y, p.x), logw,
+                                None if _pkg.FAST else torch.ones_like(p.b),   # (None = all 1)
                                 hr_px=(p.py + self.lo, p.px + self.lo) if off else None,
                                 hr_fp=p.patch)
         if logw is not None:

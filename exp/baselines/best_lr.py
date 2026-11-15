@@ -18,10 +18,13 @@ def main():
     ap.add_argument("--task", required=True)
     ap.add_argument("--run", required=True, help="regex on the run name (the swept configuration)")
     ap.add_argument("--expect", type=int, default=3, help="sweep runs that must have finished")
+    ap.add_argument("--batch", type=int, default=0, help="only runs at this train.batch_size")
     a = ap.parse_args()
     d = pd.read_csv(f"results/{a.task}/mistr.csv", low_memory=False)
     d = d[d.run.astype(str).str.contains(a.run) & d["eval_percentage"].isna()
           if "eval_percentage" in d else d.run.astype(str).str.contains(a.run)]
+    if a.batch:
+        d = d[d["train.batch_size"] == a.batch]
     d = d.drop_duplicates("run", keep="last")
     if len(d) < a.expect:
         print(f"{len(d)}/{a.expect} sweep runs finished for {a.run}", file=sys.stderr)

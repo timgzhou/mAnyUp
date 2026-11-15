@@ -25,14 +25,132 @@ import math
 from dataclasses import dataclass
 
 import torch
+import torch.nn.functional as F
 from olmoearth_pretrain.data.constants import BASE_GSD, Modality
 from olmoearth_pretrain.datatypes import MaskedOlmoEarthSample, MaskValue, TokensAndMasks
-from olmoearth_pretrain.nn.encodings import get_1d_sincos_pos_encoding
+import olmoearth_pretrain.nn.flexi_vit as _fv
+from olmoearth_pretrain.nn.encodings import (get_1d_sincos_pos_encoding,
+                                             get_2d_sincos_pos_encoding_with_resolution)
 from olmoearth_pretrain.nn.flexi_vit import PositionEncoding
 from olmoearth_pretrain.nn.utils import get_cumulative_sequence_lengths
 from torch import nn
 
+import manyup.mistr as _pkg     # (FAST, read at call time)
 from manyup.encoders.olmoearth import _pad_space, _spatial_size, pool_timestep
+
+
+def _cu(seqlens: torch.Tensor) -> torch.Tensor:
+    """cu_seqlens (S + 1,) int32. FAST: without upstream's torch.tensor([0]) host -> device copy
+    (a sync per call)."""
+    if _pkg.FAST:
+        return F.pad(torch.cumsum(seqlens, 0, dtype=torch.int32), (1, 0))
+    return get_cumulative_sequence_lengths(seqlens)
+
+
+def pool_steps(tam: TokensAndMasks) -> torch.Tensor:
+    """(B, T, gH, gW, D): pool_timestep for every step at once, its two branches per step (all
+    tokens online / not) chosen on the GPU (torch.where) instead of by a sync each."""
+    online_t, feats, weights = None, [], []
+    for m in tam.modalities:
+        x = getattr(tam, m)                                       # (B, gH, gW, T, S, D)
+        mask = getattr(tam, tam.get_masked_modality_name(m))
+        online = mask == MaskValue.ONLINE_ENCODER.value           # (B, gH, gW, T, S)
+        all_t = online.movedim(3, 0).flatten(1).all(1)            # (T,)
+        w = online.unsqueeze(-1).to(x.dtype)
+        cnt = w.sum(dim=-2)                                       # (B, gH, gW, T, 1)
+        general = (x * w).sum(dim=-2) / cnt.clamp(min=1)
+        sel = all_t[:, None]                                      # (T, 1) -> (.., T, D)
+        feats.append(torch.where(sel, torch.mean(x, dim=-2), general))
+        weights.append(torch.where(all_t, torch.ones_like(cnt[..., 0]),
+                                   (cnt[..., 0] > 0).to(x.dtype)))
+    f, w = torch.stack(feats, -1), torch.stack(weights, -1)      # (B,gH,gW,T,D,M), (B,gH,gW,T,M)
+    ones = (w == 1).movedim(3, 0).flatten(1).all(1)              # (T,)
+    out = torch.where(ones[:, None], f.mean(dim=-1),
+                      (f * w.unsqueeze(-2)).sum(-1) / w.sum(-1, keepdim=True).clamp(min=1))
+    return out.movedim(3, 1).contiguous()     # (the stacked layout: a strided view changes the
+    #                                           readout GEMM's kernel, so its bf16 bits)
+
+
+# -- inference: the input-independent encodings as cached tables (FAST) ---------------------------
+# OlmoEarth's encodings (CompositeEncodings) and the crops' slot / position shifts are built from
+# arange / sin / cos / einsum, dozens of tiny kernels per call; every piece is elementwise in its
+# position (or a constant), so a table computed once, IN THE SAME AUTOCAST STATE (the sincos
+# einsum runs in bf16 under autocast), and indexed gives the same bits. Eval + no_grad only.
+_TABLES: dict = {}
+POS_RANGE = 4096        # crop pixel positions in [-POS_RANGE, POS_RANGE) (tiles are <= a few 100 px)
+SLOT_RANGE = 128        # time slots in [0, SLOT_RANGE)
+
+
+def _cache_ok(module: nn.Module) -> bool:
+    return _pkg.FAST and not torch.is_grad_enabled() and not module.training
+
+
+def _amp_key(dev) -> tuple:
+    return (str(dev), torch.is_autocast_enabled(), torch.get_autocast_gpu_dtype())
+
+
+def composite_encodings(ce, tokens: dict, timestamps: torch.Tensor, patch_size: int,
+                        input_res: int = BASE_GSD) -> dict:
+    """ce.forward(tokens, timestamps, patch_size, input_res), bit-exact: a (h, w, t, band sets, D)
+    table of the channel + slot + spatial parts per shape (cached), the month part per batch."""
+    if not _cache_ok(ce):
+        return ce.forward(tokens, timestamps, patch_size, input_res)
+    out = {}
+    names = _fv.get_modalities_to_process(_fv.return_modalities_from_dict(tokens),
+                                          ce.supported_modality_names)
+    for name in names:
+        t = tokens[name]
+        mod = Modality.get(name)
+        if (t.ndim != 6 or not mod.is_multitemporal or not mod.is_spatial
+                or ce.position_encoding != PositionEncoding.ABSOLUTE):
+            out[name] = ce._apply_encodings_per_modality(name, t, timestamps=timestamps,
+                                                         patch_size=patch_size, input_res=input_res)
+            continue
+        b, h, w, T, bs, D = t.shape
+        dev, n = t.device, ce.embedding_dim_per_embedding_type
+        chan = ce.per_modality_channel_embeddings[mod.name]
+        key = ("composite", name, h, w, T, bs, D, patch_size, input_res, _amp_key(dev),
+               chan.data_ptr(), chan._version)
+        st = _TABLES.get(key)
+        if st is None:      # (as _apply_encodings_per_modality: zeros, then += each part)
+            if chan.shape[0] != bs:
+                raise ValueError(f"{name}: {chan.shape[0]} channel embeddings, {bs} band sets")
+            st = torch.zeros((h, w, T, bs, D), device=dev)
+            st[..., :n] += chan.to(dev)
+            st[..., n:2 * n] += get_1d_sincos_pos_encoding(torch.arange(T, device=dev), n)[:, None]
+            sp = get_2d_sincos_pos_encoding_with_resolution(
+                grid_size=(h, w), res=torch.ones(1, device=dev) * ce.calculate_gsd_ratio(
+                    input_res, patch_size), encoding_dim=n, device=dev)
+            st[..., 3 * n:4 * n] += sp.reshape(h, w, n)[:, :, None, None]
+            _TABLES[key] = st
+        o = t + st                                   # (tokens + 0 = tokens: the month slot
+        o[..., 2 * n:3 * n] += ce.month_embed(timestamps[:, :, 1])[:, None, None, :, None]  # after)
+        out[name] = o
+    return out
+
+
+def slot_shift(slot: torch.Tensor, n: int) -> torch.Tensor:
+    """get_1d_sincos(slot) - get_1d_sincos(0) per crop (N, n), from a cached table."""
+    key = ("slot", n, _amp_key(slot.device))
+    tab = _TABLES.get(key)
+    if tab is None:
+        ar = torch.arange(SLOT_RANGE, device=slot.device).float()
+        tab = _TABLES[key] = (get_1d_sincos_pos_encoding(ar, n)
+                              - get_1d_sincos_pos_encoding(torch.zeros(SLOT_RANGE, device=slot.device), n))
+    return tab[slot]
+
+
+def pos_shift(py: torch.Tensor, px: torch.Tensor, off: float, n: int) -> torch.Tensor:
+    """sincos_2d(py + off, px + off) - sincos_2d(0, 0) per crop (N, n) for integer pixel positions,
+    from a cached 1D table (sincos_2d = [1D(x), 1D(y)], each elementwise)."""
+    dev = py.device
+    key = ("pos", off, n, _amp_key(dev))
+    tab = _TABLES.get(key)
+    if tab is None:
+        ar = torch.arange(-POS_RANGE, POS_RANGE, device=dev).float() + off
+        tab = _TABLES[key] = (get_1d_sincos_pos_encoding(ar, n // 2)
+                              - get_1d_sincos_pos_encoding(torch.zeros(len(ar), device=dev), n // 2))
+    return torch.cat([tab[px + POS_RANGE], tab[py + POS_RANGE]], 1)
 
 
 @dataclass
@@ -65,7 +183,10 @@ class Packed:
         x = self.x if x is None else x
         S, N = self.keep.shape
         full = x.new_zeros(S * N, x.shape[-1])
-        full[self.keep.flatten()] = x
+        if _pkg.FAST:       # (boolean index assignment syncs; masked_scatter does not)
+            full.masked_scatter_(self.keep.flatten()[:, None], x)
+        else:
+            full[self.keep.flatten()] = x
         full = full.view(S, N, -1)
         per, i = {}, 0
         for m, shape in self.dims.items():
@@ -76,6 +197,8 @@ class Packed:
             i += n
         tam = TokensAndMasks(**per, **self.masks)
         T = next(iter(per.values())).shape[3]
+        if _pkg.FAST and all(v.ndim == 6 for v in per.values()):
+            return pool_steps(tam)
         return torch.stack([pool_timestep(tam, t) for t in range(T)], 1)
 
 
@@ -145,7 +268,8 @@ class OneWayEncoder(nn.Module):
             return Packed(x[keep], keep.sum(1), keep, dims, masks, yx, step=step, image=image)
         x = enc.patch_embeddings.forward(sample, patch_size)
         tokens, masks, dims = enc.split_tokens_masks_and_dims(x)
-        tokens = enc.composite_encodings.forward(tokens, sample.timestamps, patch_size, BASE_GSD)
+        tokens = composite_encodings(enc.composite_encodings, tokens, sample.timestamps,
+                                     patch_size, BASE_GSD)
         if times is not None:
             n = enc.composite_encodings.embedding_dim_per_embedding_type
             S, T = times.shape
@@ -163,10 +287,16 @@ class OneWayEncoder(nn.Module):
             dev = next(iter(tokens.values())).device
             zero = torch.zeros_like(py)
             yx = torch.stack([py, px], 1).float() + patch_size / 2             # true centre
-            py, px = (v.float() + (patch_size - self.lr_ps) / 2 for v in (py, px))  # centre
-            d_time = (get_1d_sincos_pos_encoding(slot.float().to(dev), n)
-                      - get_1d_sincos_pos_encoding(zero.float().to(dev), n))
-            d_pos = sincos_2d(py.to(dev), px.to(dev), n) - sincos_2d(zero.to(dev), zero.to(dev), n)
+            if (_cache_ok(enc) and not py.is_floating_point() and not px.is_floating_point()
+                    and not slot.is_floating_point()):
+                d_time = slot_shift(slot.to(dev), n)
+                d_pos = pos_shift(py.to(dev), px.to(dev), (patch_size - self.lr_ps) / 2, n)
+            else:
+                py, px = (v.float() + (patch_size - self.lr_ps) / 2 for v in (py, px))  # centre
+                d_time = (get_1d_sincos_pos_encoding(slot.float().to(dev), n)
+                          - get_1d_sincos_pos_encoding(zero.float().to(dev), n))
+                d_pos = (sincos_2d(py.to(dev), px.to(dev), n)
+                         - sincos_2d(zero.to(dev), zero.to(dev), n))
             for m, t in tokens.items():
                 if t.shape[1:4] != (1, 1, 1):
                     raise ValueError(f"crop tokens of {m} are {tuple(t.shape)}, want one patch")
@@ -196,7 +326,7 @@ class OneWayEncoder(nn.Module):
                 b = int(ends[min(i + MAX_SEQS, len(seqlens)) - 1])
                 out.append(self.blocks(x[a:b], seqlens[i:i + MAX_SEQS], lo, hi))
             return torch.cat(out)
-        cu = get_cumulative_sequence_lengths(seqlens)
+        cu = _cu(seqlens)
         mx = int(seqlens.max())
         for blk in self.encoder.blocks[lo:hi]:
             x = blk(x=x, cu_seqlens=cu, max_seqlen=mx, attn_mask=None, rope_positions=None)
@@ -213,11 +343,37 @@ class OneWayEncoder(nn.Module):
     def _lr_trace(self, x: torch.Tensor, seqlens: torch.Tensor, lo: int, hi: int
                   ) -> tuple[list[torch.Tensor], torch.Tensor]:
         """blocks [lo, hi) on the lr sequences -> (their tokens entering each block, output)."""
-        cu, mx, trace = get_cumulative_sequence_lengths(seqlens), int(seqlens.max()), []
+        cu, mx, trace = _cu(seqlens), int(seqlens.max()), []
+        self._kv = None
+        kv = [] if _pkg.FAST and not torch.is_grad_enabled() and not self.training else None
         for blk in self.encoder.blocks[lo:hi]:
             trace.append(x)
+            if kv is not None:      # (inference: the blocks' own k / v of these tokens, reused by
+                got = self._kv_hooks(blk)                              # the one-way blocks)
+                got["on"] = True
             x = blk(x=x, cu_seqlens=cu, max_seqlen=mx, attn_mask=None, rope_positions=None)
+            if kv is not None:
+                got["on"] = False
+                k, v = got.pop("k", None), got.pop("v", None)
+                kv = kv + [(k, v)] if k is not None and v is not None else None  # (no hook fired:
+        self._kv = (trace[0], kv) if kv and trace else None              # recompute instead)
         return trace, x
+
+    def _kv_hooks(self, blk) -> dict:
+        """A dict the block's attention k / v projections write their outputs to while its "on"
+        is set (forward hooks, installed once per block)."""
+        a = blk.attn
+        if not hasattr(a, "_mistr_kv"):
+            d = a._mistr_kv = {"on": False}
+
+            def hook(name):
+                def f(m, i, o):
+                    if d["on"]:
+                        d[name] = o
+                return f
+            a.k.register_forward_hook(hook("k"))
+            a.v.register_forward_hook(hook("v"))
+        return a._mistr_kv
 
     def tail(self, lr: Packed, hr: Packed | None, owner: torch.Tensor | None
              ) -> tuple[torch.Tensor, torch.Tensor | None]:
@@ -382,6 +538,8 @@ class OneWayEncoder(nn.Module):
         on the crop tokens alone, with the blocks' own weights: varlen FlashAttention with the
         crop tokens of each sample as queries and, as keys / values, that sample's lr tokens
         (with_hr: + all of its crop tokens). -> each set's tokens."""
+        if _pkg.FAST:
+            return self._cross_blocks_fast(lr, trace, crop_sets, lo, with_hr, kv_idx)
         import flash_attn                   # (looked up per call: exp.bench.flop_trace wraps it)
         S, dev = len(lr.seqlens), lr.x.device
         x_c = torch.cat([self._typed(p, lr.x.dtype) for p, _ in crop_sets])
@@ -391,7 +549,7 @@ class OneWayEncoder(nn.Module):
         order = torch.argsort(t_s, stable=True)                                # queries by sample
         n_q = torch.bincount(t_s, minlength=S)
         n_k = lr.seqlens + (n_q if with_hr else 0)
-        cu_q, cu_k = (get_cumulative_sequence_lengths(n) for n in (n_q, n_k))
+        cu_q, cu_k = (_cu(n) for n in (n_q, n_k))
         if with_hr:                         # keys: each sample's lr tokens, then its crop tokens
             k_seq = torch.cat([torch.repeat_interleave(torch.arange(S, device=dev), lr.seqlens),
                                t_s[order]])
@@ -416,4 +574,65 @@ class OneWayEncoder(nn.Module):
             y[order] = blk.ls1(a.proj_drop(a.proj(out.reshape(len(out), -1)))).to(x_c.dtype)
             x_c = x_c + blk.drop_path(y)
             x_c = x_c + blk.drop_path(blk.ls2(blk.mlp(blk.norm2(x_c))))
+        return list(torch.split(x_c, [len(p.x) for p, _ in crop_sets]))
+
+    def _cross_blocks_fast(self, lr: Packed, trace: list[torch.Tensor],
+                           crop_sets: list[tuple[Packed, torch.Tensor]], lo: int, with_hr: bool,
+                           kv_idx: torch.Tensor | None = None) -> list[torch.Tensor]:
+        """_cross_blocks, the same arithmetic (bit-exact): the crop tokens sorted by sample ONCE
+        (not gathered and scattered back in every block; every op but attention is per token),
+        counts without bincount / repeat_interleave syncs, the two max lengths in one sync."""
+        import flash_attn                   # (looked up per call: exp.bench.flop_trace wraps it)
+        S, dev = len(lr.seqlens), lr.x.device
+        x_c = torch.cat([self._typed(p, lr.x.dtype) for p, _ in crop_sets])
+        crop_len = torch.cat([p.seqlens for p, _ in crop_sets])                # (C,)
+        owner = torch.cat([o.to(dev) for _, o in crop_sets])                   # (C,)
+        t_s = torch.repeat_interleave(owner, crop_len, output_size=len(x_c))   # token -> sample
+        order = torch.argsort(t_s, stable=True)                                # queries by sample
+        n_q = torch.zeros(S, dtype=lr.seqlens.dtype, device=dev).index_add_(
+            0, t_s, torch.ones_like(t_s, dtype=lr.seqlens.dtype))
+        n_k = lr.seqlens + (n_q if with_hr else 0)
+        cu_q, cu_k = (_cu(n) for n in (n_q, n_k))
+        if with_hr:                         # keys: each sample's lr tokens, then its crop tokens
+            n_lr = len(kv_idx) if kv_idx is not None else len(trace[0])
+            k_seq = torch.cat([torch.repeat_interleave(torch.arange(S, device=dev), lr.seqlens,
+                                                       output_size=n_lr), t_s[order]])
+            k_order = torch.argsort(k_seq, stable=True)
+            # each key's place: its position in the sorted (lr then crops, per sample) order
+            pos = torch.empty_like(k_order)
+            pos[k_order] = torch.arange(len(k_order), device=dev)
+            pos_lr, pos_c = pos[:n_lr], pos[n_lr:]
+        max_q, max_k = torch.stack([n_q.max(), n_k.max()]).tolist()      # (one GPU -> CPU sync)
+        # the coarse pass's own k / v of the lr tokens (_lr_trace, inference), not re-projected
+        kv = self._kv[1] if getattr(self, "_kv", None) and self._kv[0] is trace[0] else None
+        self._kv = None                     # (read once: not held past this batch)
+        xs = x_c[order]
+        for i, (blk, x_lr) in enumerate(zip(self.encoder.blocks[lo:], trace)):
+            a = blk.attn
+            if a.attn_drop.p or PositionEncoding.is_rope(a.position_encoding):
+                raise ValueError("cross attention: no attention dropout, absolute positions")
+            heads = lambda v: v.view(len(v), a.num_heads, -1)                  # noqa: E731
+            n_c = blk.norm1(xs)
+            q = a.q_norm(heads(a.q(n_c)))
+            if kv is not None:
+                k, v = a.k_norm(heads(kv[i][0])), heads(kv[i][1])
+            else:
+                n_lr_x = blk.norm1(x_lr)
+                k, v = a.k_norm(heads(a.k(n_lr_x))), heads(a.v(n_lr_x))
+            if kv_idx is not None:          # (keys shared by several sequences: projected once)
+                k, v = k[kv_idx], v[kv_idx]
+            if with_hr:                     # (= cat([lr, crops])[k_order], one write each)
+                k_c, v_c = a.k_norm(heads(a.k(n_c))), heads(a.v(n_c))
+                kb = k.new_empty((len(k_order),) + k.shape[1:])
+                vb = v.new_empty((len(k_order),) + v.shape[1:])
+                kb[pos_lr], kb[pos_c] = k, k_c.to(k.dtype)
+                vb[pos_lr], vb[pos_c] = v, v_c.to(v.dtype)
+                k, v = kb, vb
+            out = flash_attn.flash_attn_varlen_func(
+                q, k.to(q.dtype), v.to(q.dtype), cu_q, cu_k, max_q, max_k, softmax_scale=a.scale)
+            xs = xs + blk.drop_path(blk.ls1(a.proj_drop(a.proj(out.reshape(len(out), -1))))
+                                    .to(xs.dtype))
+            xs = xs + blk.drop_path(blk.ls2(blk.mlp(blk.norm2(xs))))
+        x_c = torch.empty_like(xs)
+        x_c[order] = xs
         return list(torch.split(x_c, [len(p.x) for p, _ in crop_sets]))

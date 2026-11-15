@@ -7,7 +7,15 @@ From the model's coarse pass (CoarsePass.out0), a WindowSelector picks
             q x the windows of each sample
     when    each picked window's months: those of the coarse step the decoder attends to most
             there; alternatives: the step whose own map has the lowest entropy / label loss
-            (oracle), a random step, every month
+            (oracle), a random step, every month; or TWO steps per window: the two most attended
+            (attention2), the two whose own maps disagree most (disagree), the most attended and
+            the one disagreeing with it most (anchor)
+    joint   (when jattn / jent / jpair) no space-then-time: every (window, used step) scored at
+            once, one global threshold over all of them (share q / used steps per window, so
+            ~q x windows crops' worth of steps): log window uncertainty + log attention (jattn),
+            the step's own-map entropy (jent), or the flood tracker's pair entropy
+            max_b H((p_a + p_b) / 2) = own entropies + disagreement (jpair; regression: the
+            largest |difference| to another step)
     extra   (select.extra_steps) the next step of the most uncertain picked windows too,
             extra_steps more (window, step) pairs per picked window on average, by a second
             global threshold
@@ -23,11 +31,13 @@ the git tag pre-mistr-cleanup; exp.mistr.check_reference checks this one gives t
 """
 from dataclasses import dataclass
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from einops import rearrange
 from torch import nn
 
+import manyup.mistr as _pkg     # (FAST, read at call time)
 from manyup.encoders.olmoearth import _to_device
 from manyup.mistr.model import LR_PS, MiSTR
 from manyup.mistr.windows import LOOKUP_PS, TILE, Windows
@@ -36,7 +46,9 @@ from manyup.timAnyUp import topk_mask
 H = TILE // LOOKUP_PS       # the 16 x 16 ps4 cell grid the warm-up selector's scores live on
 NEG = float("-inf")
 WHERE = ("uncertainty", "random", "grid", "oracle")
-WHEN = ("attention", "entropy", "oracle", "random", "all")
+WHEN = ("attention", "entropy", "oracle", "random", "all", "attention2", "disagree", "anchor",
+        "jattn", "jent", "jpair")
+JOINT = ("jattn", "jent", "jpair")
 
 
 # -- the coarse pass, as a selector reads it ----------------------------------------------
@@ -129,6 +141,34 @@ def spatial_uncertainty(ctx: CoarsePass) -> torch.Tensor:
         n = w.sum(1).clamp(min=1)
         mu = (w * m).sum(1) / n
         return (w * (m - mu[:, None]) ** 2).sum(1) / n
+
+
+NO_INPUT = -1.0     # window uncertainty of a window without input (uncertainties are >= 0)
+_ZERO = {}          # task name -> S2 raw 0 after OlmoEarth normalization, (C,)
+
+
+def _s2_zero(task) -> torch.Tensor:
+    if task.name not in _ZERO:
+        from manyup.encoders.olmoearth import OlmoEarthInput
+        if "S2" not in task.olmoearth.modalities:
+            raise ValueError(f"select.input_mask: {task.name} has no S2 input")
+        inp = OlmoEarthInput(task.olmoearth.modalities, task.olmoearth.impute)
+        om = inp.olmo["S2"]
+        z = inp.normalizer.normalize(om, np.zeros((1, 1, 1, 1, len(om.band_order)), np.float32))
+        _ZERO[task.name] = torch.from_numpy(np.asarray(z, np.float32)).flatten()
+    return _ZERO[task.name]
+
+
+def input_coverage(ctx: CoarsePass) -> torch.Tensor:
+    """(B, 64, 64) float: 1 where the pixel holds S2 input in at least one present month (the
+    monthly sample, as the model reads it), 0 where it is raw 0 in every band of every present
+    month (YieldSAT: outside the field polygon, tile padding). bfloat16 inputs: matched to
+    normalize(0) within 0.03 per band."""
+    x = ctx.ms.sentinel2_l2a                                       # (B, H, W, T, C), normalized
+    z = _s2_zero(ctx.model.task).to(x.device)
+    zero = ((x.float() - z).abs() < 0.03).all(-1)                  # (B, H, W, T)
+    has = (~zero & ctx.present[:, None, None, :]).any(-1)
+    return has.float()
 
 
 def pixel_label_loss(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -246,12 +286,45 @@ class WindowSelector:
         return lambda m: m[..., ci, :][..., ci]
 
     def window_uncertainty(self, ctx) -> torch.Tensor:
-        """(B, G, G) the mean coarse-prediction uncertainty over each window."""
-        return self.pool(spatial_uncertainty(ctx), self.window_px)
+        """(B, G, G) the mean coarse-prediction uncertainty over each window (>= 0; select.input_mask:
+        NO_INPUT at windows less than half covered by S2 input)."""
+        u = self.pool(spatial_uncertainty(ctx), self.window_px)
+        if self.cfg.input_mask:
+            u = u.masked_fill(self.pool(input_coverage(ctx), self.window_px) < 0.5, NO_INPUT)
+        return u
 
     def threshold_values(self, ctx) -> torch.Tensor:
-        """The window uncertainties the global threshold applies to, flat (val refit)."""
+        """The window uncertainties the global threshold applies to, flat (val refit); the
+        finite (window, step) scores for a joint scorer."""
+        if self.cfg.when in JOINT:
+            J = self.joint_scores(ctx, self.window_uncertainty(ctx))
+            return J[torch.isfinite(J)]
         return self.window_uncertainty(ctx).flatten()
+
+    def joint_scores(self, ctx, u_s) -> torch.Tensor:
+        """when jattn / jent / jpair: (B, NS, G, G) a score per (step, window), -inf at unused
+        steps; higher = re-encode."""
+        G = u_s.shape[-1]
+        used = ctx.used[:, :, None, None]
+        w = self.cfg.when
+        if w == "jattn":
+            _, att = self.attention_ranking(ctx)
+            att = self._up(att.shape[-1], att.device)(att)
+            return (u_s.clamp(min=1e-8).log()[:, None] + att.clamp(min=1e-8).log()).masked_fill(~used, NEG)
+        cls = ctx.model.task.kind == "classification"
+        if w == "jent":
+            if not cls:
+                raise ValueError("when jent: classification tasks only")
+            with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+                m = season_maps(ctx.model, ctx.out0.coarse_features)
+            return self.pool(pixel_entropy(m.float()), self.window_px).view(
+                ctx.B, ctx.NS, G, G).masked_fill(~used, NEG)
+        D = self.step_disagreement(ctx, G, pair_entropy=cls)                    # (B, NS, NS, G, G)
+        return D.max(2).values.masked_fill(~used, NEG)
+
+    def joint_share(self, ctx, q) -> float:
+        """The share of (window, used step) candidates that is ~q x windows of steps."""
+        return min(1.0, q / max(float(ctx.used.float().sum(1).mean()), 1.0))
 
     def attention_ranking(self, ctx):
         """(B, NS, gh, gw) the decoder's attention score of each coarse step at each coarse
@@ -287,11 +360,59 @@ class WindowSelector:
             px = pixel_label_loss(m, ctx.target.repeat_interleave(ctx.NS, 0))
         return (-self.pool(px, self.window_px)).view(ctx.B, ctx.NS, G, G).masked_fill(~used, NEG)
 
+    def step_disagreement(self, ctx, G: int, pair_entropy: bool = False) -> torch.Tensor:
+        """(B, NS, NS, G, G) how much two coarse steps' own maps disagree over each window:
+        classification the mean Jensen-Shannon divergence of their class distributions
+        (H(mean) - mean H, the flood tracker's pair score minus its entropy term), regression the
+        mean absolute difference of their outputs; -inf on the diagonal and at unused steps."""
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            m = season_maps(ctx.model, ctx.out0.coarse_features)                    # (B NS, C, 64, 64)
+        B, NS = ctx.B, ctx.NS
+        m = m.float().view(B, NS, *m.shape[1:])
+        cls = ctx.model.task.kind == "classification"
+        if cls:
+            p = m.softmax(2)
+            h = -(p * p.clamp(min=1e-8).log()).sum(2)                               # (B, NS, 64, 64)
+        D = m.new_full((B, NS, NS, G, G), NEG)
+        with torch.no_grad():
+            for a in range(NS):
+                for b in range(a + 1, NS):
+                    if cls:
+                        pm = (p[:, a] + p[:, b]) / 2
+                        px = -(pm * pm.clamp(min=1e-8).log()).sum(1)
+                        if not pair_entropy:        # H(mean) - mean H: the JSD alone
+                            px = px - (h[:, a] + h[:, b]) / 2
+                    else:
+                        px = (m[:, a] - m[:, b]).abs().mean(1)
+                    D[:, a, b] = D[:, b, a] = self.pool(px, self.window_px)
+        ok = ctx.used[:, :, None] & ctx.used[:, None, :]
+        return D.masked_fill(~ok[..., None, None], NEG)
+
+    def two_steps(self, ctx, G: int, up, r) -> torch.Tensor:
+        """when attention2 / disagree / anchor: (B, NS, G, G) bool, two steps per window (one
+        where a sample has a single used step). r: the attention ranking at the coarse cells."""
+        ra = up(r)                                                              # (B, NS, G, G)
+        NS = ra.shape[1]
+        top1 = ra.argmax(1)                                                     # (B, G, G)
+        one = lambda i: F.one_hot(i, NS).permute(0, 3, 1, 2).bool()            # noqa: E731
+        fin = torch.isfinite(ra)
+        if self.cfg.when == "attention2":
+            return (ra.argsort(1, descending=True).argsort(1) < 2) & fin
+        D = self.step_disagreement(ctx, G)
+        if self.cfg.when == "disagree":
+            flat = D.flatten(1, 2)                                              # (B, NS NS, G, G)
+            v, i = flat.max(1)
+            pair = one(i // NS) | one(i % NS)
+            return torch.where(torch.isfinite(v)[:, None], pair, one(top1)) & fin
+        row = D.gather(1, top1[:, None, None].expand(-1, 1, NS, -1, -1))[:, 0]   # (B, NS, G, G)
+        v, j = row.max(1)
+        return (one(top1) | one(j) & torch.isfinite(v)[:, None]) & fin
+
     def picked_windows(self, ctx, u_s, q) -> torch.Tensor:
         """(B, G, G) bool: where."""
         w = self.cfg.where
-        if w == "uncertainty":
-            return u_s >= self.state.threshold(self.state.tab_s, q)
+        if w == "uncertainty":      # (u_s >= 0: never a NO_INPUT window, whatever the threshold)
+            return (u_s >= self.state.threshold(self.state.tab_s, q)) & (u_s >= 0)
         B, G = u_s.shape[0], u_s.shape[-1]
         k = max(1, round(q * G * G))
         if w == "random":
@@ -337,7 +458,7 @@ class WindowSelector:
         training = ctx.model.training
         u_s = self.window_uncertainty(ctx)                                     # (B, G, G)
         G = u_s.shape[-1]
-        if training and q.where == "uncertainty":
+        if training and q.where == "uncertainty" and q.when not in JOINT:
             self.state.update(u_s)
         qs = q.percentage
         if training and self.q_set:
@@ -361,13 +482,30 @@ class WindowSelector:
                        if share > 0 else base)
                 sg = ctx.season.clamp(min=0)[:, :, None, None].expand(B, T, G, G)
                 hr = sel.gather(1, sg) & valid[:, :, None, None]
-                self.last = {"crops/window": float(sel.sum()) / sel[:, 0].numel()}
+                self.last = {"crops/window": sel.sum() / sel[:, 0].numel() if _pkg.FAST
+                             else float(sel.sum()) / sel[:, 0].numel()}
             else:                   # the most-attended step's months, per coarse cell
                 top = (r.argsort(1, descending=True).argsort(1) < 1) & torch.isfinite(r)
                 sidx = ctx.season.clamp(min=0)[:, :, None, None].expand(B, T, gh, gh)
                 hr = hs[:, None] & up(top.gather(1, sidx) & valid[:, :, None, None])
         elif q.when == "all":
             hr = hs[:, None] & valid[:, :, None, None]
+        elif q.when in JOINT:          # no window picks first: (window, step) units, one threshold
+            J = self.joint_scores(ctx, u_s)
+            fin = torch.isfinite(J)
+            if training and bool(fin.any()):
+                self.state.update(J[fin])
+            sel = fin & (J >= self.state.threshold(self.state.tab_s, self.joint_share(ctx, qs)))
+            hs = sel.any(1)
+            sg = ctx.season.clamp(min=0)[:, :, None, None].expand(B, T, G, G)
+            hr = sel.gather(1, sg) & valid[:, :, None, None]
+            self.last = {"steps/window": float(sel.sum()) / max(float(hs.sum()), 1.0)}
+        elif q.when in ("attention2", "disagree", "anchor"):
+            r, self.attention = self.attention_ranking(ctx)
+            two = self.two_steps(ctx, G, self._up(r.shape[-1], r.device), r)
+            sg = ctx.season.clamp(min=0)[:, :, None, None].expand(B, T, G, G)
+            hr = hs[:, None] & two.gather(1, sg) & valid[:, :, None, None]
+            self.last = {"steps/window": float((two & hs[:, None]).sum()) / max(float(hs.sum()), 1.0)}
         else:                       # one step per window, by the window's own ranking
             r = self.step_ranking(ctx, G)
             top = (r.argsort(1, descending=True).argsort(1) < 1) & torch.isfinite(r)
@@ -381,7 +519,8 @@ class WindowSelector:
         else:
             g = TILE // self.window_px
             mask = hr.repeat_interleave(H // g, 2).repeat_interleave(H // g, 3)  # (B, T, 16, 16)
-        self.last = {**self.last, "percentage": qs, "windows": float(hs.sum()) / hs.numel()}
+        self.last = {**self.last, "percentage": qs,      # (FAST: a 0-d tensor, read when logged)
+                     "windows": hs.sum() / hs.numel() if _pkg.FAST else float(hs.sum()) / hs.numel()}
         return Selection(plan, mask)
 
 

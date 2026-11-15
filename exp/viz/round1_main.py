@@ -23,7 +23,51 @@ def rows(task):
     d = pd.read_csv(p, low_memory=False)
     if "eval_percentage" in d:
         d = d[d.eval_percentage.isna()]
-    return d.drop_duplicates("run", keep="last")
+    if "model.backbone" in d:          # (the tiny round only: base runs are their own figure)
+        d = d[d["model.backbone"].fillna("tiny") == "tiny"]
+    return with_test_cost(round1_only(d.drop_duplicates("run", keep="last")), task)
+
+
+ROUND1 = (r"^(mistr_[a-z_]+_S\d+Tsea\+S\d+Tmon(-w\d+)?_q[\d.]+_woracle\d+_ep\d+"
+          r"|fixed_[a-z_]+_S\d+T(sea|mon)_ep\d+)_seed\d+_[0-9a-f]+$")
+
+
+def round1_only(d: pd.DataFrame) -> pd.DataFrame:
+    """fixed_ / mistr_ rows of round 1 only: the plain configurations at the default lr. Out:
+    other experiments sharing the csv (lr sweeps, _warm_ continuations, space-only S..Tsea crops,
+    when-* selectors, ...). Baselines (apt_, tldr_, upsample_) pass through."""
+    fm = d.run.str.match("(fixed|mistr)_")
+    ok = d.run.str.match(ROUND1)
+    if "train.lr" in d:
+        ok &= d["train.lr"].fillna(1e-3) == 1e-3
+    return d[~fm | ok]
+
+
+def with_test_cost(d: pd.DataFrame, task: str) -> pd.DataFrame:
+    """gmacs -> the cost over the whole test split where measured (train.py's gmacs_test, or
+    exp.mistr.measure_test_cost's results/<task>/test_cost.csv); cost_on_test marks those rows
+    (the rest keep the 4-val-batch trace, MiSTR's corrected by dt.test_cost)."""
+    f = Path(f"results/{task}/test_cost.csv")
+    t = d.gmacs_test if "gmacs_test" in d else pd.Series(float("nan"), index=d.index)
+    if f.exists():
+        m = pd.read_csv(f).drop_duplicates("run", keep="last").set_index("run").gmacs_test
+        t = t.fillna(d.run.map(m))
+    has = t.notna()
+    return d.assign(gmacs_trace=d.gmacs, gmacs=t.where(has, d.gmacs), cost_on_test=has)
+
+
+def mistr_cost(r, d) -> float:
+    """A MiSTR run's cost on test: measured when it was (cost_on_test); else the crop-free pass
+    (the fixed seasonal model at that patch: on test if measured) + the traced cost per crop x the
+    test crops -- per crop from the TRACE's own crop-free pass, so val and test never mix."""
+    if r.cost_on_test:
+        return r.gmacs
+    f = d[d.run.str.startswith("fixed_") & (d["model.coarse_time"] == "season")
+          & (d["model.coarse_patch"] == r["model.coarse_patch"])]
+    cc, tc = r.compute_crops_per_sample, r.test_crops_per_sample
+    if not len(f) or not cc or pd.isna(cc) or pd.isna(tc):
+        return r.gmacs
+    return f.gmacs.mean() + (r.gmacs - f.gmacs_trace.mean()) / cc * tc
 
 
 def fixed(task, d):
@@ -31,8 +75,8 @@ def fixed(task, d):
     f = d[d.run.str.startswith("fixed_")]
     out = []
     for (t, ps), g in f.groupby(["model.coarse_time", "model.coarse_patch"]):
-        if int(ps) in dt.DROP_FIXED.get(task, ()):
-            continue
+        # (no DROP_FIXED here: round 1's YieldSAT S4Tsea, 1.351 at ~34 GMACs, is level with the
+        # monthly curve, not dominated -- kept on the user's call, 2026-11-14)
         out.append((TIME[t], int(ps), g.gmacs.mean(), g.test_primary.mean()))
     return out
 
@@ -46,7 +90,7 @@ def mistr(d, task, ps, geo, base):
                      index=m.index, dtype=bool)]
     pts = []
     for _, r in g.groupby(g.run.str.extract(r"_q([\d.]+)_")[0]):
-        pts.append((sum(dt.test_cost(x, base) for _, x in r.iterrows()) / len(r),
+        pts.append((sum(mistr_cost(x, d) for _, x in r.iterrows()) / len(r),
                     r.test_primary.mean()))
     return sorted(pts)
 

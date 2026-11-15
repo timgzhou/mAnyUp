@@ -23,7 +23,8 @@ ATTENTION = ("one_way", "fine_reads_coarse", "joint")
 # the encoder's names for them (manyup.mistr.encoder.OneWayEncoder attn)
 ENCODER_ATTN = {"one_way": "cross_hr", "fine_reads_coarse": "cross", "joint": "joint"}
 WHERE = ("uncertainty", "random", "grid", "oracle")
-WHEN = ("attention", "entropy", "oracle", "random", "all")
+WHEN = ("attention", "entropy", "oracle", "random", "all", "attention2", "disagree", "anchor",
+        "jattn", "jent", "jpair")
 WARMUP = ("none", "oracle", "random")
 
 
@@ -53,7 +54,9 @@ class ModelConfig:
 class SelectConfig:
     """The window selector (manyup.mistr.selection.WindowSelector)."""
     where: str = "uncertainty"      # uncertainty | random | grid | oracle
-    when: str = "attention"         # attention | entropy | oracle | random | all
+    when: str = "attention"         # attention | entropy | oracle | random | all | attention2 |
+                                    # disagree | anchor (two steps per window) | jattn | jent | jpair
+                                    # (joint (window, step) threshold): selection.py
     percentage: float = 0.25        # q: the share of windows selected (where uncertainty: of the
     #                                 training distribution, one global threshold; else per sample)
     extra_steps: float = 0.0        # + that many extra (window, coarse step) pairs per selected
@@ -62,6 +65,10 @@ class SelectConfig:
     # model for several budgets
     percentage_choices: str = ""
     extra_steps_choices: str = ""
+    # where uncertainty: never pick a window with < half of its pixels holding S2 input (raw 0 in
+    # every band in every valid month: YieldSAT outside the field polygon / tile padding); those
+    # windows rank below every other in the threshold, so the budget moves to windows with data
+    input_mask: bool = False
 
 
 @dataclass
@@ -152,6 +159,7 @@ class RunConfig:
                    + (f"_qset{s.percentage_choices.replace(',', '-')}" if s.percentage_choices else "")
                    + (f"_xset{s.extra_steps_choices.replace(',', '-')}" if s.extra_steps_choices else "")
                    + (f"_where-{s.where}" if s.where != "uncertainty" else "")
+                   + ("_inmask" if s.input_mask else "")
                    + (f"_when-{s.when}" if s.when != "attention" else "")
                    + (f"_w{t.warmup}{t.warmup_epochs}" if t.warmup != "none" else "")
                    + (f"_{m.attention}" if m.attention != "one_way" else ""))

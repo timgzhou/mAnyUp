@@ -2,11 +2,22 @@
 the tokens covering it (moved verbatim from exp.upsamplers.finetune_inject, --readout
 native_set / native_mean)."""
 import torch
+
 import torch.nn.functional as F
 from einops import rearrange
 from torch import nn
 
+import manyup.mistr as _pkg     # (FAST, read at call time)
+
 LR_PS, LOOKUP_PS = 16, 4
+
+
+def _bincount(v: torch.Tensor, n: int) -> torch.Tensor:
+    """torch.bincount(v, minlength=n) for v < n; FAST: index_add_ (bincount syncs to size its
+    output)."""
+    if _pkg.FAST:
+        return torch.zeros(n, dtype=torch.long, device=v.device).index_add_(0, v, torch.ones_like(v))
+    return torch.bincount(v, minlength=n)
 
 
 def take(t: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
@@ -148,14 +159,34 @@ class AttentionPoolDecoder(nn.Module):
             py_all, px_all = hr_px
             ar_c = torch.arange(c, device=dev)
             e_log, e_cov, e_cell, e_crop = [], [], [], []
-            for fp in fps.unique().tolist():
-                ar_n = (fps == fp).nonzero(as_tuple=True)[0]                  # crops of size fp
+            fp_groups = ([(hr_fp or c, torch.arange(N, device=dev))]   # FAST: one size, known
+                         if _pkg.FAST and not torch.is_tensor(hr_fp) else
+                         [(fp, (fps == fp).nonzero(as_tuple=True)[0]) for fp in fps.unique().tolist()])
+            for fp, ar_n in fp_groups:                                         # crops of size fp
                 py, px, bg = py_all[ar_n], px_all[ar_n], b[ar_n]
                 maps = linear(hr[ar_n].float()).view(-1, C, self.lr_px, self.lr_px)
                 if fp < self.lr_px:
                     maps = (F.avg_pool2d(maps, self.lr_px // fp) if self.lr_px % fp == 0
                             else F.adaptive_avg_pool2d(maps, fp))
                 ar_l = torch.arange(len(ar_n), device=dev)
+                if _pkg.FAST:       # every (da, db) at once, in the loop's order, nothing dropped:
+                    k = fp // c + 1     # entries outside the tile go to a scratch cell B * Q
+                    dd = torch.arange(k, device=dev)
+                    da_, db_ = dd.repeat_interleave(k), dd.repeat(k)            # (K2,): da outer
+                    cy, cx = py[None] // c + da_[:, None], px[None] // c + db_[:, None]  # (K2, n)
+                    ui = cy[..., None] * c + ar_c - py[None, :, None]          # (K2, n, c)
+                    uj = cx[..., None] * c + ar_c - px[None, :, None]
+                    cov = (((ui >= 0) & (ui < fp))[..., :, None]
+                           & ((uj >= 0) & (uj < fp))[..., None, :]
+                           & ((cy < H) & (cx < W) & (cy >= 0) & (cx >= 0))[..., None, None])
+                    keep = cov.flatten(2).any(2)                                # (K2, n)
+                    g = maps[ar_l[None, :, None, None], :, ui.clamp(0, fp - 1)[..., :, None],
+                             uj.clamp(0, fp - 1)[..., None, :]]                 # (K2, n, c, c, C)
+                    e_log.append(g.permute(0, 1, 4, 2, 3).flatten(3).flatten(0, 1))
+                    e_cov.append(cov.flatten(2).flatten(0, 1))
+                    e_cell.append(torch.where(keep, bg * Q + cy * W + cx, B * Q).flatten())
+                    e_crop.append(ar_n.expand(k * k, -1).flatten())
+                    continue
                 for da in range(fp // c + 1):
                     for db in range(fp // c + 1):
                         cy, cx = py // c + da, px // c + db
@@ -177,12 +208,20 @@ class AttentionPoolDecoder(nn.Module):
             N = len(cell)
             order = torch.argsort(cell, stable=True)
             cell_s = cell[order]
-            count = torch.bincount(cell_s, minlength=B * Q)
-            M = int(count.max())
-            slot = torch.arange(N, device=dev) - (torch.cumsum(count, 0) - count)[cell_s]
-            idx = torch.full((B * Q, M), -1, dtype=torch.long, device=dev)
-            idx[cell_s, slot] = order
-            idx = idx.view(B, Q, M)
+            if _pkg.FAST:       # (+ the scratch cell B * Q, last in the order, then dropped)
+                count = _bincount(cell_s, B * Q + 1)
+                M = int(count[:B * Q].max())
+                slot = torch.arange(N, device=dev) - (torch.cumsum(count, 0) - count)[cell_s]
+                idx = torch.full((B * Q + 1, M), -1, dtype=torch.long, device=dev)
+                idx[cell_s, torch.where(cell_s < B * Q, slot, 0)] = order
+                idx = idx[:B * Q].view(B, Q, M)
+            else:
+                count = _bincount(cell_s, B * Q)
+                M = int(count.max())
+                slot = torch.arange(N, device=dev) - (torch.cumsum(count, 0) - count)[cell_s]
+                idx = torch.full((B * Q, M), -1, dtype=torch.long, device=dev)
+                idx[cell_s, slot] = order
+                idx = idx.view(B, Q, M)
             ok = idx >= 0
             safe = idx.clamp(min=0)
             logs.append(take(crop, safe) * ok[..., None, None])
@@ -196,8 +235,11 @@ class AttentionPoolDecoder(nn.Module):
             if hr_logw is not None:
                 c_a_tok = c_a_tok + hr_logw.float()
             e_log, e_a, e_b, e_y, e_x, e_crop = [], [], [], [], [], []
-            for sz in size.unique().tolist():                  # 1, 2, 4 cells per side
-                sel = (size == sz).nonzero(as_tuple=True)[0]
+            sz_groups = ([(1, torch.arange(N, device=dev))]    # FAST: no hr_size = all 1 cell
+                         if _pkg.FAST and hr_size is None else
+                         [(sz, (size == sz).nonzero(as_tuple=True)[0])
+                          for sz in size.unique().tolist()])
+            for sz, sel in sz_groups:                          # 1, 2, 4 cells per side
                 m = F.avg_pool2d(maps[sel], r // sz) if sz < r else maps[sel]   # (n, C, c*sz, c*sz)
                 m = rearrange(m, "n k (i u) (j v) -> n (i j) k (u v)", u=c, v=c)  # (n, sz*sz, C, c*c)
                 ii, jj = torch.meshgrid(torch.arange(sz, device=dev), torch.arange(sz, device=dev),
@@ -214,7 +256,7 @@ class AttentionPoolDecoder(nn.Module):
             cell = eb * Q + ey * W + ex                                         # (E,)
             order = torch.argsort(cell, stable=True)
             cell_s = cell[order]
-            count = torch.bincount(cell_s, minlength=B * Q)
+            count = _bincount(cell_s, B * Q)
             M = int(count.max())
             slot = torch.arange(N, device=dev) - (torch.cumsum(count, 0) - count)[cell_s]
             idx = torch.full((B * Q, M), -1, dtype=torch.long, device=dev)

@@ -21,6 +21,8 @@
 # checkpoints/fixed_<task>_S<P>T<sea|mon>_ep*_seed<s>_*.pt, coarse head, no months prior); a
 # missing one stops the launch. lr: LRS for the linear probes, FT_LRS for AnyUp fine-tuned and
 # APT, the best on val drawn (exp.viz.baselines_params). Mail off, <= 3 h links, 8 CPUs.
+#   [BS=64] (fine-tuned arms' batch, default 8: BioMassters 64 from 2026-11-13, batch 8 left the
+#   GPU idle; lr re-swept at 64)
 #   [SEEDS="0 1 2"] [TASKS="pastis biomassters"] [ARMS=...] [DRY=1] [PS="16 8"] [LRS=..] [FT_LRS=..]
 #   [FAMS=seasons] [UPSAMPLERS=bilinear] [PRED_UPSAMPLERS=bilinear] [KEEPS=..] [RS=..] [FT_LINKS=n]
 #   [SLOTS=16] (BioMassters: PRED_UPSAMPLERS=bilinear + ARMS upa_pred, its UPA pred overruns 3 h)
@@ -61,9 +63,14 @@ fixed() {  # fixed <task> <months|seasons> <patch> <seed> -> the round-1 fixed m
   # link of its chain, which the next chain call adds to its first link.
   local T=sea; [ "$2" = months ] && T=mon
   local pat="^fixed_$1_S$3T${T}_ep[0-9]+_seed$4_[0-9a-f]+"
-  local ck; ck=$(ls checkpoints/ | grep -E "$pat\.pt$" || true)
+  # (lr-sweep runs, main_result.sh OVERRIDE=train.lr=..., share the pattern: keep the round-1 run,
+  # the one at the default lr $FIXED_LR, so the baselines warm-start from the plotted model)
+  round1() { while read -r n; do [ -z "$n" ] && continue
+      python3 -c "import json,sys; sys.exit(json.load(open('checkpoints/configs/final/${n%.*}.json'))['train']['lr'] != ${FIXED_LR:-1e-3})" 2>/dev/null && echo "$n"
+    done; }
+  local ck; ck=$(ls checkpoints/ | grep -E "$pat\.pt$" | round1 || true)
   if [ -n "$ck" ] && [ "$(wc -l <<< "$ck")" = 1 ]; then basename "$ck" .pt; return; fi
-  local cf; cf=$(ls checkpoints/configs/final/ | grep -E "$pat\.json$" || true)
+  local cf; cf=$(ls checkpoints/configs/final/ | grep -E "$pat\.json$" | round1 || true)
   local name=${cf%.json} id=""
   if [ -n "$cf" ] && [ "$(wc -l <<< "$cf")" = 1 ]; then
     id=$(squeue -u "$USER" -h -o '%i %j' | awk -v n="$name" '
@@ -110,8 +117,8 @@ for T in ${TASKS:-pastis biomassters}; do
         if [ $arm = anyup_lr ]; then [ "$P" = "$SWEEP_P" ] || continue; LRL=${FT_LRS:-3e-3 1e-3 3e-4}
         else LRL=${ANYUP_LR:?ARMS anyup_ft: set ANYUP_LR (exp.baselines.best_lr)}; fi
         for LR in $LRL; do
-          chain "anyft_${T}_p${P}_lr${LR}_s$SEED" ${FT_LINKS:-$LINKS} "" "${C[@]}" model.coarse_patch=$P \
-            train.init_from=$(fixed $T seasons $P $SEED) train.seed=$SEED train.batch_size=8 train.lr=$LR \
+          chain "anyft_${T}_p${P}_lr${LR}${BS:+_b$BS}_s$SEED" ${FT_LINKS:-$LINKS} "" "${C[@]}" model.coarse_patch=$P \
+            train.init_from=$(fixed $T seasons $P $SEED) train.seed=$SEED train.batch_size=${BS:-8} train.lr=$LR \
             baseline.method=upsample baseline.tokens=seasons baseline.upsampler=anyup >/dev/null
         done
       done
@@ -149,8 +156,8 @@ for T in ${TASKS:-pastis biomassters}; do
           RL=0.25,0.085,0.043
         else LRL=${TLDR_LR:?ARMS tldr_ft: set TLDR_LR (exp.baselines.best_lr)}; RL=$RSL; fi
         for LR in $LRL; do for R in $RL; do
-          chain "tldrft_${T}_p${P}_r${R}_lr${LR}_s$SEED" $LINKS "" "${C[@]}" model.coarse_patch=$P \
-            train.init_from=$(fixed $T months $P $SEED) train.seed=$SEED train.batch_size=8 train.lr=$LR \
+          chain "tldrft_${T}_p${P}_r${R}_lr${LR}${BS:+_b$BS}_s$SEED" $LINKS "" "${C[@]}" model.coarse_patch=$P \
+            train.init_from=$(fixed $T months $P $SEED) train.seed=$SEED train.batch_size=${BS:-8} train.lr=$LR \
             baseline.method=tldr baseline.tokens=months baseline.r=$R >/dev/null
         done; done
       done
@@ -161,9 +168,9 @@ for T in ${TASKS:-pastis biomassters}; do
         else LRL=${APT_LR:?ARMS apt: set APT_LR (exp.baselines.best_lr)}; FL=${FAMS_APT:-seasons months}
           KL=${KEEPS:-0.25 0.5 0.75}; SL=${SCORERS:-entropy laplacian}; fi
         for LR in $LRL; do for F in $FL; do for K in $KL; do for SC in $SL; do
-          chain "apt_${T}_${F}_p${P}_k${K}_${SC}_lr${LR}_s$SEED" $LINKS "$dep" "${C[@]}" model.coarse_patch=$P \
+          chain "apt_${T}_${F}_p${P}_k${K}_${SC}_lr${LR}${BS:+_b$BS}_s$SEED" $LINKS "$dep" "${C[@]}" model.coarse_patch=$P \
             model.window_px=$((P / 2)) train.init_from=$(fixed $T $F $P $SEED) train.seed=$SEED \
-            train.batch_size=8 train.lr=$LR train.compute_split=test train.compute_batches=16 \
+            train.batch_size=${BS:-8} train.lr=$LR train.compute_split=test train.compute_batches=16 \
             baseline.method=apt baseline.tokens=$F baseline.keep=$K baseline.scorer=$SC >/dev/null
         done; done; done; done
       done
