@@ -3,6 +3,8 @@
 
     python -m exp.viz.tessera_frozen_tradeoff     -> figures/tessera_frozen_tradeoff.png (all pairs per
                                                      head) + _grid.png (heads x pairs, zoomed)
+                                                     + figures/tessera_frozen_simple.png (UNet,
+                                                     composites vs task-tuned MiSTR, stars)
 
 Reads results/tessera/pastis_frozen{,_mlp,_linear}.csv (exp.tessera.head). x = encoder + head
 GMACs per 128 px patch (the head is the same for every point of a panel). Drawn:
@@ -30,6 +32,7 @@ from matplotlib.lines import Line2D  # noqa: E402
 RES = Path("results/tessera")
 OUT = Path("figures/tessera_frozen_tradeoff.png")
 OUT_GRID = Path("figures/tessera_frozen_tradeoff_grid.png")
+OUT_SIMPLE = Path("figures/tessera_frozen_simple.png")
 HEADS = [("unet", "UNet head (spatial context)", "pastis_frozen.csv"),
          ("mlp", "per-pixel MLP head", "pastis_frozen_mlp.csv"),
          ("linear", "per-pixel linear head", "pastis_frozen_linear.csv")]
@@ -105,6 +108,40 @@ def panel(ax, df, title, pairs=PAIRS):
     ax.spines[["top", "right"]].set_visible(False)
 
 
+def simple():
+    """UNet head only; fixed = composites (what MiSTR's tokens are); MiSTR = task-tuned pool
+    attention, sea>mon and mon>raw, unconnected stars labelled by windows per pixel."""
+    df = load("pastis_frozen.csv")
+    fig, ax = plt.subplots(figsize=(6.2, 4.4))
+    comp = df.loc[[c for c in ("fix-sea", "fix-mon", "fix-semi", "fix-raw") if c in df.index]]
+    ax.plot(comp.gmacs, comp.test_miou, "-o", color=GREY, lw=1.2, ms=5, zorder=1)
+    for cfg, r in comp.iterrows():
+        ax.annotate({"sea": "seasonal", "mon": "monthly", "semi": "half-month", "raw": "raw"}[cfg[4:]],
+                    (r.gmacs, r.test_miou), xytext=(4, -10), textcoords="offset points", fontsize=8, color="0.35")
+    for pair in ("sea>mon", "mon>raw"):
+        bs, x, y = series(df, pair, "tattn", ("0.25", "0.5", "1", "1.5", "2", "3"))
+        ax.plot(x, y, "*", color=COL[pair], ms=12, mec="white", mew=0.6, lw=0, zorder=3)
+        for b, xi, yi in zip(bs, x, y):
+            ax.annotate(b, (xi, yi), xytext=(-3, 7), textcoords="offset points", fontsize=7, color=COL[pair])
+    ax.set_xscale("log")
+    ax.set_xticks([500, 1000, 2000, 5000])
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax.set_xlabel("GMACs per 128 px patch (encoder + head)")
+    ax.set_ylabel("test mIoU")
+    ax.grid(True, which="major", color="0.9", lw=0.6)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(handles=[Line2D([], [], color=GREY, marker="o", lw=1.2, label="fixed resolution (composites)"),
+                       Line2D([], [], color=COL["sea>mon"], marker="*", ms=12, lw=0, label="MiSTR seasonal → monthly"),
+                       Line2D([], [], color=COL["mon>raw"], marker="*", ms=12, lw=0, label="MiSTR monthly → raw")],
+              loc="lower right", fontsize=8, frameon=False)
+    ax.set_title("Frozen Tessera-v2-small on PASTIS (UNet head, 1 seed)\n"
+                 "MiSTR: task-tuned attention; numbers = windows per pixel", fontsize=9.5)
+    fig.tight_layout()
+    fig.savefig(OUT_SIMPLE, dpi=180, bbox_inches="tight")
+    print(f"Wrote {OUT_SIMPLE}")
+
+
 def main():
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.8))
     for ax, (_, title, f) in zip(axes, HEADS):
@@ -140,6 +177,7 @@ def main():
     fig.tight_layout(rect=(0, 0.05, 1, 0.97))
     fig.savefig(OUT_GRID, dpi=140, bbox_inches="tight")
     print(f"Wrote {OUT_GRID}")
+    simple()
 
 
 if __name__ == "__main__":
