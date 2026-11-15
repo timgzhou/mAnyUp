@@ -5,8 +5,9 @@ Space-only: every token of a run comes from ONE series, seasonal composites (coa
 crop_time season) or monthly composites (coarse_time month); each selected window is re-encoded
 at the step the decoder attends to most. The fixed models of the same series are the baseline.
 
-    PASTIS      fixed S16-2 (S16-6 already run), MiSTR S16+S8 ... S4+S2 at q 1/8, 1/4, 1/2
-    others      fixed S16, S8; MiSTR S16+S8, S12+S6
+    PASTIS      fixed S16-2, MiSTR S16+S8 ... S4+S2 at q 1/8, 1/4, 1/2 (season + month)
+    others      season only: fixed S16-2, MiSTR S16+S8 ... S4+S2 at q 1/4, 1/2 (via --fixed_ps
+                / --mistr_ps; GRID holds round 5)
 
     python -m exp.mistr.terramind_configs [--tasks ...] [--qs 0.25] [--kinds fixed mistr]
 """

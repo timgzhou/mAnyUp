@@ -1,12 +1,9 @@
-"""MiSTR on TerraMind-1.0-tiny, space-only selection (PASTIS, test mIoU vs whole-test GMACs), in
-the style of fig 03 (exp.viz.datasets_tradeoff): MiSTR as stars, one colour per resolution pair,
-against the fixed-resolution TerraMind models of the same series only:
-
-    season series   coarse tokens + crops from the season composites (model.crop_time season,
-                    S16Tsea+S8Tsea / S8Tsea+S4Tsea) vs fixed S_pT_sea (dashed open squares)
-    month series    12 monthly coarse steps, crops from the top-attended month
-                    (model.coarse_time month, S16Tmon+S8Tmon / S8Tmon+S4Tmon) vs fixed S_pT_mon
-                    (solid diamonds)
+"""MiSTR on TerraMind-1.0-tiny, space-only selection, in the style of fig 03
+(exp.viz.datasets_tradeoff): MiSTR as stars, one colour per resolution pair, against the
+fixed-resolution TerraMind models of the same (season) series only. Every token of a run comes
+from the season composites (model.crop_time season); PASTIS, PLANTEUR, BioMassters, YieldSAT.
+(The PASTIS month-series runs, model.coarse_time month, stay in results/pastis/mistr.csv but are
+not drawn: see PANELS.)
 
     python -m exp.viz.terramind_tradeoff          -> figures/terramind_tradeoff.png
     python -m exp.viz.terramind_tradeoff paper    -> figures/paper/15_TerraMind-MiSTR.pdf (the
