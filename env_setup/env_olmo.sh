@@ -19,7 +19,9 @@ TORCHVISION_VERSION=0.24.1
 FLASH_ATTN_VERSION=2.8.3
 # Versions in the dir name: a bump builds a fresh venv instead of upgrading one in place.
 VENV_DIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/env_olmo-oe${OLMOEARTH_VERSION}-torch${TORCH_VERSION}-fa${FLASH_ATTN_VERSION}"
-PIP="pip install -q --no-warn-conflicts"
+# PYTHONNOUSERSITE: pip must not count ~/.local as installed (2026-11-14 22:46 a full OE 0.1.2 +
+# torch stack landed there, every fresh venv then skipped the install and failed the check below)
+PIP="env PYTHONNOUSERSITE=1 pip install -q --no-warn-conflicts"
 
 virtualenv -q --no-download --system-site-packages "$VENV_DIR"
 source "$VENV_DIR/bin/activate"
