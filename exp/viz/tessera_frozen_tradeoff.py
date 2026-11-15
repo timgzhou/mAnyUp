@@ -1,7 +1,8 @@
 """Frozen Tessera-v2-small on PASTIS: test mIoU vs GMACs, fixed temporal resolution vs MiSTR
 (time-only, per-pixel window selection), one panel per head trained on the cached embeddings.
 
-    python -m exp.viz.tessera_frozen_tradeoff     -> figures/tessera_frozen_tradeoff.png
+    python -m exp.viz.tessera_frozen_tradeoff     -> figures/tessera_frozen_tradeoff.png (all pairs per
+                                                     head) + _grid.png (heads x pairs, zoomed)
 
 Reads results/tessera/pastis_frozen{,_mlp,_linear}.csv (exp.tessera.head). x = encoder + head
 GMACs per 128 px patch (the head is the same for every point of a panel). Drawn:
@@ -28,6 +29,7 @@ from matplotlib.lines import Line2D  # noqa: E402
 
 RES = Path("results/tessera")
 OUT = Path("figures/tessera_frozen_tradeoff.png")
+OUT_GRID = Path("figures/tessera_frozen_tradeoff_grid.png")
 HEADS = [("unet", "UNet head (spatial context)", "pastis_frozen.csv"),
          ("mlp", "per-pixel MLP head", "pastis_frozen_mlp.csv"),
          ("linear", "per-pixel linear head", "pastis_frozen_linear.csv")]
@@ -58,7 +60,7 @@ def fixed_window(df, pair):
     return [df.loc[k].gmacs for k in keys], [df.loc[k].test_miou for k in keys]
 
 
-def panel(ax, df, title):
+def panel(ax, df, title, pairs=PAIRS):
     fx = df[df.index.str.startswith("fix-")].sort_values("gmacs")
     comp = fx.loc[[c for c in ("fix-sea", "fix-mon", "fix-semi", "fix-raw") if c in fx.index]]
     uni = fx.loc[[c for c in ("fix-uni8", "fix-uni16", "fix-uni24", "fix-raw") if c in fx.index]]
@@ -71,7 +73,7 @@ def panel(ax, df, title):
         ax.annotate(FIXED_LABEL.get(lv, lv), (r.gmacs, r.test_miou), xytext=(3, -9),
                     textcoords="offset points", fontsize=7, color="0.35")
     budgets = ("0.25", "0.5", "1", "1.5", "2", "3")
-    for pair in PAIRS:
+    for pair in pairs:
         c = COL[pair]
         bs, x, y = series(df, pair, "attn", budgets)
         ax.plot(x, y, "-o", color=c, lw=1.6, ms=5, zorder=4)
@@ -91,6 +93,12 @@ def panel(ax, df, title):
     ax.set_xticks([500, 1000, 2000, 3000, 5000])
     ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
     ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    if len(pairs) == 1:     # zoom to this pair's range (+ the fixed points around it)
+        xs = [v for k, v in df.gmacs.items() if k.startswith(pairs[0])]
+        lo, hi = min(xs) / 1.35, max(xs) * 1.35
+        sel = df[(df.gmacs >= lo) & (df.gmacs <= hi)]
+        ax.set_xlim(lo, hi)
+        ax.set_ylim(sel.test_miou.min() - .008, sel.test_miou.max() + .008)
     ax.set_title(title, fontsize=10)
     ax.set_xlabel("GMACs per 128 px patch (encoder + head)")
     ax.grid(True, which="major", color="0.9", lw=0.6)
@@ -118,6 +126,20 @@ def main():
     OUT.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUT, dpi=160, bbox_inches="tight")
     print(f"Wrote {OUT}")
+    # one pair per panel: rows = heads, columns = pairs
+    fig, axes = plt.subplots(3, 3, figsize=(15, 12.5))
+    for i, (_, htitle, f) in enumerate(HEADS):
+        df = load(f)
+        for j, pair in enumerate(PAIRS):
+            panel(axes[i, j], df, f"{pair.replace('>', ' → ')} — {htitle}", [pair])
+            if i < 2:
+                axes[i, j].set_xlabel("")
+        axes[i, 0].set_ylabel("test mIoU")
+    fig.legend(handles=style, loc="lower center", ncol=4, fontsize=9, frameon=False, bbox_to_anchor=(0.5, -0.01))
+    fig.suptitle("Frozen Tessera-v2-small on PASTIS, one pair per panel (zoomed); test mIoU, 1 seed", fontsize=12)
+    fig.tight_layout(rect=(0, 0.05, 1, 0.97))
+    fig.savefig(OUT_GRID, dpi=140, bbox_inches="tight")
+    print(f"Wrote {OUT_GRID}")
 
 
 if __name__ == "__main__":
