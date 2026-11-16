@@ -1,6 +1,8 @@
-"""Heads on cached frozen Tessera embeddings of PASTIS (exp.tessera.embed) -> mIoU.
+"""Heads on cached frozen Tessera embeddings (exp.tessera.embed) -> mIoU (PASTIS) / RMSE
+(BioMassters, exp.tessera.tasks: the head also predicts a log-variance = its uncertainty).
 
-    python -m exp.tessera.head --config sea>mon-b1-attn [--heads unet,linear,mlp] [--limit N]
+    python -m exp.tessera.head --config sea>mon-b1-attn [--dataset pastis|biomassters]
+                               [--heads unet,linear,mlp] [--limit N]
 
 Tessera pools time inside its encoder, so a head only maps the 128-d pixel map to classes.
   unet           spatial context from neighbouring pixels (the encoder has none)
@@ -35,12 +37,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from exp.common.metrics import SegMeter
-from exp.tessera.embed import OUT
-from manyup.data.datasets.pastis import CLASS_NAMES
-
-NC, VOID = 19, 19
-CSV = Path(__file__).resolve().parents[2] / "results" / "tessera" / "pastis_frozen.csv"
+from exp.tessera.tasks import SPECS, Spec
 
 
 def block(i, o):
@@ -49,7 +46,7 @@ def block(i, o):
 
 
 class UNet(nn.Module):
-    def __init__(self, cin=128, widths=(64, 128, 256, 512), nc=NC):
+    def __init__(self, cin=128, widths=(64, 128, 256, 512), nc=19):
         super().__init__()
         self.enc = nn.ModuleList([block(cin, widths[0])] +
                                  [block(a, b) for a, b in zip(widths[:-1], widths[1:])])
@@ -84,10 +81,11 @@ def head_gmacs(net, hw=128) -> float:
     return tot[0] / 1e9
 
 
-def load(cfg_dir: Path, split: str, limit, dev):
+def load(spec: Spec, cfg_dir: Path, split: str, limit):
+    """CPU tensors: embeddings (N, H, W, 128) fp16, targets as spec.target()."""
     x = torch.from_numpy(np.load(cfg_dir / f"{split}.npy", mmap_mode="r")[:limit or None].copy())
-    y = np.load(OUT / f"targets_{split}{'_lim' + str(limit) if limit else ''}.npy")[:limit or None]
-    return x.to(dev), torch.from_numpy(y.astype(np.int64)).to(dev)
+    y = np.load(spec.out / f"targets_{split}{'_lim' + str(limit) if limit else ''}.npy")[:limit or None]
+    return x, spec.target(torch.from_numpy(np.asarray(y)))
 
 
 def augment(x, y, gen):
@@ -99,42 +97,44 @@ def augment(x, y, gen):
 
 
 @torch.no_grad()
-def evaluate(net, x, y, bs=32, entropy=False):
+def evaluate(net, spec: Spec, x, y, bs=32, entropy=False):
+    """x / y on any device (batches are moved to the net's); entropy: also the per-pixel
+    uncertainty (spec.uncertainty: entropy / predicted log-variance)."""
     net.eval()
-    meter = SegMeter(NC, CLASS_NAMES[:NC], ignore_label=VOID)
+    dev = next(net.parameters()).device
+    meter = spec.meter(boundary_px=2)
     ent = []
     for i in range(0, len(x), bs):
-        xb = x[i:i + bs].permute(0, 3, 1, 2).float()
+        xb = x[i:i + bs].to(dev, non_blocking=True).permute(0, 3, 1, 2).float()
         with torch.autocast("cuda", dtype=torch.bfloat16):
             lo = net(xb).float()
-        meter.update(lo, y[i:i + bs])
+        meter.update(lo, y[i:i + bs].to(dev))
         if entropy:
-            p = lo.softmax(1)
-            ent.append((-(p * p.clamp(min=1e-8).log()).sum(1)).float().cpu())
+            ent.append(spec.uncertainty(lo).cpu())
     return meter.compute(), (torch.cat(ent).numpy() if entropy else None)
 
 
-def build(kind: str) -> nn.Module:
+def build(kind: str, nc: int) -> nn.Module:
     """unet: spatial context (Tessera's PASTIS protocol). linear / mlp: per pixel (1x1 convs),
     so the prediction uses only that pixel's embedding, i.e. only what the encoder's temporal
     input gave it."""
     if kind == "unet":
-        return UNet()
+        return UNet(nc=nc)
     if kind == "linear":
-        return nn.Conv2d(128, NC, 1)
+        return nn.Conv2d(128, nc, 1)
     if kind == "mlp":
         return nn.Sequential(nn.Conv2d(128, 256, 1, bias=False), nn.BatchNorm2d(256), nn.ReLU(True),
-                             nn.Conv2d(256, NC, 1))
+                             nn.Conv2d(256, nc, 1))
     raise ValueError(kind)
 
 
-def train_head(kind, a, xs, cfg_dir, dev):
+def train_head(kind, a, xs, cfg_dir, dev, spec: Spec):
     torch.manual_seed(a.seed)
     gen = torch.Generator().manual_seed(a.seed)
     out = cfg_dir / ("head" if kind == "unet" else f"head_{kind}")
     if (out / "result.json").exists() and not a.limit:
         print(f"{kind}: {out / 'result.json'} exists, skip"); return
-    net = build(kind).to(dev).to(memory_format=torch.channels_last)
+    net = build(kind, spec.n_out).to(dev).to(memory_format=torch.channels_last)
     gm = head_gmacs(net)
     print(f"{cfg_dir.name} [{kind}]: head {sum(p.numel() for p in net.parameters()) / 1e6:.2f}M params, "
           f"{gm:.2f} GMACs/patch", flush=True)
@@ -142,7 +142,8 @@ def train_head(kind, a, xs, cfg_dir, dev):
     xtr, ytr = xs["train"]
     steps = a.epochs * ((len(xtr) + a.bs - 1) // a.bs)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.05)
-    best, best_state, best_ep, t0 = -1.0, None, -1, time.time()
+    sign = 1 if spec.higher_is_better else -1
+    best, best_state, best_ep, t0 = -float("inf"), None, -1, time.time()
     for ep in range(a.epochs):
         net.train()
         perm = torch.randperm(len(xtr), generator=gen)
@@ -150,38 +151,39 @@ def train_head(kind, a, xs, cfg_dir, dev):
             idx = perm[i:i + a.bs].to(dev)
             xb, yb = augment(xtr[idx].permute(0, 3, 1, 2), ytr[idx], gen)
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                loss = F.cross_entropy(net(xb.float().contiguous(memory_format=torch.channels_last)).float(),
-                                       yb, ignore_index=VOID)
+                loss = spec.loss(net(xb.float().contiguous(memory_format=torch.channels_last)), yb)
             opt.zero_grad(set_to_none=True); loss.backward(); opt.step(); sched.step()
         if (ep + 1) % a.eval_every == 0 or ep + 1 == a.epochs:
-            v, _ = evaluate(net, *xs["val"])
-            if v["miou"] > best:
-                best, best_ep = v["miou"], ep + 1
+            v, _ = evaluate(net, spec, *xs["val"])
+            if sign * v[spec.metric] > best:
+                best, best_ep = sign * v[spec.metric], ep + 1
                 best_state = {k: t.detach().clone() for k, t in net.state_dict().items()}
-            print(f"== [{kind}] epoch {ep + 1} loss {loss.item():.3f} val mIoU {v['miou']:.4f} "
-                  f"(best {best:.4f} @{best_ep}) {time.time() - t0:.0f}s", flush=True)
+            print(f"== [{kind}] epoch {ep + 1} loss {loss.item():.3f} val {spec.metric} {v[spec.metric]:.4f} "
+                  f"(best {sign * best:.4f} @{best_ep}) {time.time() - t0:.0f}s", flush=True)
     net.load_state_dict(best_state)
     out.mkdir(exist_ok=True)
     res = {"config": a.config, "head": kind, "limit": a.limit, "seed": a.seed, "epochs": a.epochs,
            "best_epoch": best_ep, "head_gmacs": gm}
     for s in ("train", "val", "test"):
-        r, ent = evaluate(net, *xs[s], entropy=kind == "unet")
-        if kind == "unet":           # the 1.5-window configs read the UNet head's entropy
+        r, ent = evaluate(net, spec, *xs[s], entropy=kind == "unet")
+        if kind == "unet":     # the fractional-window configs read the UNet head's uncertainty
             np.save(out / f"entropy_{s}.npy", ent)
-        res[s] = {k: r[k] for k in ("miou", "overall_acc", "macro_f1", "biou")}
+        res[s] = {k: v for k, v in r.items() if not k.startswith(("iou_", "biou_"))}
     st = json.load(open(cfg_dir / "test_stats.json"))
     res["test_encoder_gmacs"] = st["mean_gmacs"]
     res["test_tokens_per_px"] = st["mean_tokens"]
     res["test_window_picks"] = st["window_picks"]
     json.dump(res, open(out / "result.json", "w"), indent=1)
-    print(f"TEST {a.config} [{kind}]: mIoU {res['test']['miou']:.4f}  val {res['val']['miou']:.4f}  "
+    print(f"TEST {a.config} [{kind}]: {spec.metric} {res['test'][spec.metric]:.4f}  val {res['val'][spec.metric]:.4f}  "
           f"encoder {st['mean_gmacs']:.0f} + head {gm:.1f} GMACs/patch, {st['mean_tokens']:.1f} tokens/px", flush=True)
     if not a.limit:
-        csv_path = CSV if kind == "unet" else CSV.with_name(f"pastis_frozen_{kind}.csv")
+        csv_path = spec.csv(kind)
         csv_path.parent.mkdir(parents=True, exist_ok=True)
+        extra = (("overall_acc", "test_acc"), ("biou", "test_biou")) if spec.kind == "classification" \
+            else (("mae", "test_mae"), ("r2", "test_r2"))
         row = {"config": a.config, "seed": a.seed, "epochs": a.epochs, "best_epoch": best_ep,
-               "val_miou": res["val"]["miou"], "test_miou": res["test"]["miou"],
-               "test_acc": res["test"]["overall_acc"], "test_biou": res["test"]["biou"],
+               f"val_{spec.metric}": res["val"][spec.metric], f"test_{spec.metric}": res["test"][spec.metric],
+               **{c: res["test"][k] for k, c in extra},
                "encoder_gmacs": st["mean_gmacs"], "head_gmacs": gm, "tokens_per_px": st["mean_tokens"],
                "window_picks": json.dumps([round(p, 3) for p in st["window_picks"]])}
         with open(csv_path, "a") as f:
@@ -203,13 +205,16 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--eval_every", type=int, default=2)
+    ap.add_argument("--dataset", default="pastis", choices=sorted(SPECS))
     a = ap.parse_args()
     dev = torch.device("cuda")
-    cfg_dir = OUT / (a.config + (f"_lim{a.limit}" if a.limit else ""))
-    xs = {s: load(cfg_dir, s, a.limit, dev) for s in ("train", "val", "test")}
+    spec = SPECS[a.dataset]
+    cfg_dir = spec.out / (a.config + (f"_lim{a.limit}" if a.limit else ""))
+    xs = {s: load(spec, cfg_dir, s, a.limit) for s in ("train", "val", "test")}
+    xs["train"] = tuple(t.to(dev) for t in xs["train"])         # val / test stay on the CPU
     print(f"{cfg_dir.name}: train {len(xs['train'][0])} val {len(xs['val'][0])} test {len(xs['test'][0])}", flush=True)
     for kind in a.heads.split(","):
-        train_head(kind, a, xs, cfg_dir, dev)
+        train_head(kind, a, xs, cfg_dir, dev, spec)
 
 
 if __name__ == "__main__":

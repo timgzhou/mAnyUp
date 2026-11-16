@@ -1,6 +1,6 @@
 """Frozen Tessera-v2 embeddings of PASTIS for one configuration -> cached 128-d maps + cost.
 
-    python -m exp.tessera.embed --config sea>mon-b1-attn [--splits train,val,test] [--limit N]
+    python -m exp.tessera.embed --config sea>mon-b1-attn [--dataset pastis|biomassters] [--splits ...] [--limit N]
 
 Configurations
   fix-<level>                    one pass on <level> tokens (sea | bimon | mon | semi | raw | uniK)
@@ -46,7 +46,8 @@ import torch
 
 from exp.common.paths import FEATURES
 from exp.tessera import model as tm
-from exp.tessera.inputs import LEVEL_KEY, LEVEL_W, PastisPatches, to_patch
+from exp.tessera.inputs import DATASETS, LEVEL_KEY, LEVEL_W, to_patch
+from exp.tessera.tasks import SPECS
 
 FINENESS = {"sea": 0, "bimon": 1, "mon": 2, "semi": 3, "raw": 4}   # bimon does not nest in sea
 
@@ -183,13 +184,18 @@ def encode_chunk(m, cfg: Cfg, toks, sl, unc_extra, fixattn_rank, gen, dims):
     return e, macs, nc[0] + nc[1], nf_tot, picks, sc, sum((~v.any(1)).sum() for v in cv)
 
 
-def run(cfg: Cfg, split: str, m, dims, device, limit=None, workers=6, seed=0):
-    ds = PastisPatches(split, limit=limit)
+def run(cfg: Cfg, split: str, m, dims, device, limit=None, workers=6, seed=0, dataset="pastis"):
+    for lv in (cfg.coarse, cfg.fine):
+        if lv and not lv.startswith("uni") and lv not in DATASETS[dataset]["levels"]:
+            raise ValueError(f"{dataset} has no level {lv!r}")
+    ds = DATASETS[dataset]["items"](split, limit)
+    OUT = SPECS[dataset].out            # (shadows the module's PASTIS root)
     out_dir = OUT / (cfg.name + (f"_lim{limit}" if limit else ""))
     out_dir.mkdir(parents=True, exist_ok=True)
     emb = np.lib.format.open_memmap(out_dir / f"{split}.npy.tmp", "w+", np.float16, (len(ds), 128, 128, 128))
     tgt_path = OUT / f"targets_{split}{'_lim' + str(limit) if limit else ''}.npy"
-    tgt = None if tgt_path.exists() else np.zeros((len(ds), 128, 128), np.int16)
+    tgt = None if tgt_path.exists() else np.zeros(
+        (len(ds), 128, 128), np.int16 if SPECS[dataset].kind == "classification" else np.float32)
     # uncertainty (fractional n): entropy of the fix-<coarse> head's prediction
     unc = thr = None
     if cfg.fine and cfg.n != math.floor(cfg.n) and not cfg.rpx:
@@ -262,15 +268,16 @@ def main():
     ap.add_argument("--splits", default="train,val,test")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--dataset", default="pastis", choices=sorted(DATASETS))
     a = ap.parse_args()
     cfg = Cfg.parse(a.config)
     dev = torch.device("cuda")
     m = tm.load(dev)
     dims = tm.Dims.of(m)
     for split in a.splits.split(","):
-        if (OUT / cfg.name / f"{split}.npy").exists() and not a.limit:
+        if (SPECS[a.dataset].out / cfg.name / f"{split}.npy").exists() and not a.limit:
             print(f"[{split}] exists, skip"); continue
-        run(cfg, split, m, dims, dev, a.limit, a.workers)
+        run(cfg, split, m, dims, dev, a.limit, a.workers, dataset=a.dataset)
 
 
 if __name__ == "__main__":

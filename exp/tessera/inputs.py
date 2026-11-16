@@ -89,33 +89,41 @@ class Tokens:
 
 
 class Patch:
-    """One PASTIS patch on a device; levels are built lazily."""
+    """One sample (PASTIS patch / BioMassters tile block) on a device; levels built lazily.
 
-    def __init__(self, s2, s2_dates, s1, s1_dates, target, device):
-        self.device = device
+    s2 (P, T2, 10) Tessera band order, raw units; s1 (P, T1, 2) Tessera S1 units mapped to the
+    S1A statistics (descending frames are affinely remapped from S1D to S1A space, so one
+    standardization serves both orbits); *_valid (P, T); dates: datetime.date per frame;
+    s1_orbit (T1,) 0 asc / 1 desc: composites keep the orbits as separate tokens (Tessera
+    treats asc + desc as one merged stream of frames); months: the dataset's 12 (year, month)
+    of its year, in order (windows are counted from its first month)."""
+
+    def __init__(self, s2, s2_valid, s2_dates, s1, s1_valid, s1_dates, s1_orbit, hw, target, device,
+                 months=MONTHS):
+        self.device, self.hw, self.target, self.months = device, hw, target, list(months)
+        self.s2, self.s2_valid, self.d2 = s2, s2_valid, s2_dates
+        self.s1, self.s1_valid, self.d1 = torch.nan_to_num(s1), s1_valid, s1_dates
+        self.s1_orbit = np.asarray(s1_orbit)
+
+    @classmethod
+    def from_pastis(cls, s2, s2_dates, s1, s1_dates, target, device):
         # S2 (T, 10, H, W) -> (P, T, 10) Tessera order, raw units; nodata mask
         s2 = torch.as_tensor(s2, device=device).float()
         T2, _, H, W = s2.shape
-        self.hw = (H, W)
         s2 = s2[:, S2_ORDER].reshape(T2, 10, H * W).permute(2, 0, 1)
-        self.s2_valid = ~(s2 <= NODATA + 1).all(-1)
         s1 = torch.as_tensor(s1, device=device).float()[:, :2]
         T1 = s1.shape[0]
         s1 = (2 * s1.reshape(T1, 2, H * W).permute(2, 0, 1) + 50) * 200
-        self.s1_valid = torch.isfinite(s1).all(-1)
-        self.s2, self.s1 = s2, torch.nan_to_num(s1)
-        self.d2, self.d1 = s2_dates, s1_dates
-        self.target = target
+        return cls(s2, ~(s2 <= NODATA + 1).all(-1), s2_dates, s1, torch.isfinite(s1).all(-1), s1_dates,
+                   np.zeros(T1, int), (H, W), target, device)
 
     # -- raw and windows ------------------------------------------------------------------
-    @staticmethod
-    def _date_idx(dates):
-        mon = np.array([MONTHS.index((d.year, d.month)) for d in dates])
+    def _date_idx(self, dates):
+        mon = np.array([self.months.index((d.year, d.month)) for d in dates])
         return mon, mon // 3
 
-    @staticmethod
-    def _date_index(dates) -> dict:
-        mon = np.array([MONTHS.index((d.year, d.month)) for d in dates])
+    def _date_index(self, dates) -> dict:
+        mon = np.array([self.months.index((d.year, d.month)) for d in dates])
         half = 2 * mon + (np.array([d.day for d in dates]) > 15)
         return {"season": mon // 3, "bimon": mon // 2, "month": mon, "half": half}
 
@@ -133,6 +141,9 @@ class Patch:
     def _composite(self, mod, groups) -> Tokens:
         """groups: [(frame indices, doy, {window key: index})] -> one token per non-empty group."""
         x, v = (self.s2, self.s2_valid) if mod == "S2" else (self.s1, self.s1_valid)
+        if mod != "S2" and len(set(self.s1_orbit.tolist())) > 1:     # one token per orbit
+            groups = [(idx[self.s1_orbit[idx] == o], doy, ind) for idx, doy, ind in groups
+                      for o in sorted(set(self.s1_orbit.tolist()))]
         xs, vs, doys, inds = [], [], [], []
         for idx, doy, ind in groups:
             if len(idx) == 0:
@@ -164,20 +175,20 @@ class Patch:
             r = self._raw(mod)
             tok = r.take(torch.as_tensor(np.linspace(0, r.T - 1, min(k, r.T)).astype(int), device=self.device))
         elif name == "mon":
-            tok = self._composite(mod, [(np.where(mon == j)[0], _doy(*MONTHS[j], 15),
+            tok = self._composite(mod, [(np.where(mon == j)[0], _doy(*self.months[j], 15),
                                          {"month": j, "season": j // 3, "bimon": j // 2}) for j in range(12)])
         elif name == "semi":
             g = []
             for j in range(12):
                 for half, (lo, hi, dd) in enumerate(((1, 15, 8), (16, 31, 23))):
-                    g.append((np.where((mon == j) & (day >= lo) & (day <= hi))[0], _doy(*MONTHS[j], dd),
+                    g.append((np.where((mon == j) & (day >= lo) & (day <= hi))[0], _doy(*self.months[j], dd),
                               {"half": 2 * j + half, "month": j, "season": j // 3, "bimon": j // 2}))
             tok = self._composite(mod, g)
         elif name == "bimon":       # Oct-Nov, Dec-Jan, ..., Aug-Sep; DOY = the 1st of the 2nd month
-            tok = self._composite(mod, [(np.where(mon // 2 == b)[0], _doy(*MONTHS[2 * b + 1], 1),
+            tok = self._composite(mod, [(np.where(mon // 2 == b)[0], _doy(*self.months[2 * b + 1], 1),
                                          {"bimon": b}) for b in range(6)])
         elif name == "sea":
-            tok = self._composite(mod, [(np.where(mon // 3 == s)[0], _doy(*MONTHS[3 * s + 1], 15),
+            tok = self._composite(mod, [(np.where(mon // 3 == s)[0], _doy(*self.months[3 * s + 1], 15),
                                          {"season": s}) for s in range(4)])
         else:
             raise ValueError(name)
@@ -215,4 +226,85 @@ class PastisPatches(torch.utils.data.Dataset):
 
 
 def to_patch(item, device) -> Patch:
-    return Patch(item["S2"], item["S2_dates"], item["S1A"], item["S1A_dates"], item["target"], device)
+    if item.get("dataset") == "biomassters":
+        return bio_patch(item, device)
+    return Patch.from_pastis(item["S2"], item["S2_dates"], item["S1A"], item["S1A_dates"], item["target"], device)
+
+
+# ---- BioMassters ----------------------------------------------------------------------------
+# Natively monthly (one S2 + one asc + one desc S1 image per month, Sep..Aug of one unknown
+# year, placeholder 2000/2001): levels sea (Sep-Nov, ...), bimon, mon; no semi / raw.
+# S2: L2A B02..B12 like PASTIS (same reorder); invalid = frame / pixel invalid (MaskInvalid flat,
+# the biomassters_clean task: constant-fill dates dropped) or cloud probability >= 50 (0-100).
+# S1: dB (10 log10 power), VV/VH asc + desc -> (2 dB + 50) x 200; desc remapped S1D -> S1A
+# space. Note: BioMassters S1 is ~5-6 dB lower than PASTIS (VV -16.4 vs -10.9 dB on average).
+# Samples: the 4 centre 64 px tiles of each 256 px chip (rows / cols 64 and 128) from the
+# biomassters_tile64 store, i.e. the chip's central 128 x 128 px, as one 128 px sample.
+BIO_MONTHS = [(2000, m) for m in (9, 10, 11, 12)] + [(2001, m) for m in range(1, 9)]
+BIO_CENTRE = ((64, 64), (64, 128), (128, 64), (128, 128))
+CLOUD_MAX = 50
+
+
+class BioChips(torch.utils.data.Dataset):
+    def __init__(self, split: str, limit: int | None = None):
+        from exp.common.tasks import Biomassters
+        from manyup.data import All, MaskInvalid
+        self.ds = Biomassters().open(split, {"S1": All(), "S2": MaskInvalid(flat=True)})
+        pos = {sid: i for i, sid in enumerate(self.ds.store.ids)}
+        chips = sorted({sid.split("@")[0] for sid in self.ds.store.ids})
+        self.items = [(c, [pos[f"{c}@r{r}c{cc}"] for r, cc in BIO_CENTRE]) for c in chips
+                      if all(f"{c}@r{r}c{cc}" in pos for r, cc in BIO_CENTRE)]
+        if limit:
+            self.items = self.items[:limit]
+
+    def __len__(self):
+        return len(self.items)
+
+    def __getitem__(self, i):
+        chip, tiles = self.items[i]
+        ss = [self.ds[j] for j in tiles]
+
+        def stitch(get):            # 4 tiles (.., 64, 64) -> (.., 128, 128): r64c64 r64c128 / r128c64 r128c128
+            a = [get(t) for t in ss]
+            return np.concatenate([np.concatenate(a[:2], -1), np.concatenate(a[2:], -1)], -2)
+        s2, s1 = ss[0].modalities["S2"], ss[0].modalities["S1"]
+        return {"dataset": "biomassters", "id": chip,
+                "S2": stitch(lambda t: t.modalities["S2"].data.numpy()),
+                "S2_valid": stitch(lambda t: (t.modalities["S2"].pixel_valid
+                                               & t.modalities["S2"].frame_valid[:, None, None]).numpy()
+                                   & (t.modalities["S2"].aux["cloud_prob"].numpy() < CLOUD_MAX)),
+                "S1": stitch(lambda t: t.modalities["S1"].data.numpy()),
+                "S1_valid": stitch(lambda t: (t.modalities["S1"].pixel_valid
+                                               & t.modalities["S1"].frame_valid[:, None, None]).numpy()),
+                "S2_start": s2.time.start.numpy(), "S1_start": s1.time.start.numpy(),
+                "target": stitch(lambda t: t.target.numpy()).astype(np.float32)}
+
+
+def _day_to_date(d: int) -> dt.date:
+    return dt.date(1970, 1, 1) + dt.timedelta(days=int(d) + 14)      # mid-month of a month slot
+
+
+def bio_patch(item, device) -> Patch:
+    from exp.tessera.model import S1A_MEAN, S1A_STD
+    import exp.tessera.model as tmod
+    S1D_MEAN, S1D_STD = tmod._tm.S1D_BAND_MEAN, tmod._tm.S1D_BAND_STD
+    t = lambda a: torch.as_tensor(np.asarray(a), device=device)
+    s2 = t(item["S2"]).float()                                          # (12, 10, H, W)
+    T2, _, H, W = s2.shape
+    s2 = s2[:, S2_ORDER].reshape(T2, 10, H * W).permute(2, 0, 1)
+    v2 = t(item["S2_valid"]).reshape(T2, H * W).T
+    s1 = t(item["S1"]).float()                                          # (12, 4, H, W) dB
+    v1 = t(item["S1_valid"]).reshape(12, H * W).T
+    asc = (2 * s1[:, :2].reshape(12, 2, H * W).permute(2, 0, 1) + 50) * 200
+    desc = (2 * s1[:, 2:].reshape(12, 2, H * W).permute(2, 0, 1) + 50) * 200
+    desc = (desc - t(S1D_MEAN)) / t(S1D_STD) * t(S1A_STD) + t(S1A_MEAN)
+    d2 = [_day_to_date(d) for d in item["S2_start"]]
+    d1 = [_day_to_date(d) for d in item["S1_start"]]
+    return Patch(s2, v2, d2, torch.cat([asc, desc], 1), torch.cat([v1, v1], 1), d1 + d1,
+                 np.r_[np.zeros(12, int), np.ones(12, int)], (H, W), item["target"], device, BIO_MONTHS)
+
+
+DATASETS = {"pastis": {"items": lambda split, limit=None: PastisPatches(split, limit=limit),
+                       "kind": "classification", "levels": ("sea", "bimon", "mon", "semi", "raw")},
+            "biomassters": {"items": lambda split, limit=None: BioChips(split, limit=limit),
+                            "kind": "regression", "levels": ("sea", "bimon", "mon")}}
