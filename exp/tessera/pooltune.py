@@ -171,9 +171,13 @@ def main():
     spec = SPECS[a.dataset]
     out = spec.out / (f"pooltune_{a.coarse}" + (f"_lim{a.limit_debug}" if a.limit_debug else ""))
     out.mkdir(parents=True, exist_ok=True)
-    n_tr = a.px_train or {"sea": 1024, "bimon": 768, "mon": 512, "semi": 256}[a.coarse]   # ~6-9 GB cache
-    if DATASETS[a.dataset]["n_months"] == 24:      # twice the windows per pixel (YieldSAT)
-        n_tr //= 2
+    # pixels per train sample: PASTIS's per-patch count (~6-9 GB cache over its 1455 patches),
+    # scaled so every dataset caches about the same total (YieldSAT: 8703 tiles, 24 months)
+    n_tr = a.px_train
+    if n_tr is None:
+        per = {"sea": 1024, "bimon": 768, "mon": 512, "semi": 256}[a.coarse]
+        total = per * 1455 // (DATASETS[a.dataset]["n_months"] // 12)
+        n_tr = max(16, min(per, total // len(DATASETS[a.dataset]["items"]("train"))))
     caches = {}
     for split, n in (("train", n_tr), ("val", a.px_val)):
         f = out / f"cache_{split}.pt"
