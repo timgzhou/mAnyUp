@@ -111,10 +111,15 @@ def panel(ax, df, title, pairs=PAIRS):
     ax.spines[["top", "right"]].set_visible(False)
 
 
-def simple():
+def simple(dataset="pastis"):
     """UNet head only; fixed = composites (what MiSTR's tokens are); MiSTR = task-tuned pool
-    attention, sea>mon and mon>raw, unconnected stars labelled by windows per pixel."""
-    df = load("pastis_frozen.csv")
+    attention, unconnected stars labelled by windows per pixel, one colour per pair."""
+    f = RES / f"{dataset}_frozen.csv"
+    if not f.exists():
+        return
+    df = load(f.name)
+    metric = "test_miou" if "test_miou" in df.columns else "test_rmse"
+    df["test_miou"] = df[metric]          # (the y column the helpers read)
     fig, ax = plt.subplots(figsize=(7, 4.8))
     comp = df.loc[[c for c in ("fix-sea", "fix-bimon", "fix-mon", "fix-semi", "fix-raw") if c in df.index]]
     ax.plot(comp.gmacs, comp.test_miou, "-o", color=GREY, lw=1.2, ms=5, zorder=1)
@@ -132,18 +137,20 @@ def simple():
     ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
     ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     ax.set_xlabel("GMACs per 128 px patch (encoder + head)")
-    ax.set_ylabel("test mIoU")
+    ax.set_ylabel("test mIoU" if metric == "test_miou" else "test RMSE (t/ha, lower is better)")
     ax.grid(True, which="major", color="0.9", lw=0.6)
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(handles=[Line2D([], [], color=GREY, marker="o", lw=1.2, label="fixed resolution (composites)")] +
               [Line2D([], [], color=COL[p], marker="*", ms=12, lw=0,
                       label="MiSTR " + " → ".join(LEVEL_NAME[x] for x in p.split(">"))) for p in pairs],
-              loc="lower right", fontsize=8, frameon=False)
-    ax.set_title("Frozen Tessera-v2-small on PASTIS (UNet head, 1 seed)\n"
+              loc="lower right" if metric == "test_miou" else "upper right", fontsize=8, frameon=False)
+    ax.set_title(f"Frozen Tessera-v2-small on {'PASTIS' if dataset == 'pastis' else 'BioMassters (centre 128 px)'}"
+                 " (UNet head, 1 seed)\n"
                  "MiSTR: task-tuned attention; numbers = windows per pixel", fontsize=9.5)
     fig.tight_layout()
-    fig.savefig(OUT_SIMPLE, dpi=180, bbox_inches="tight")
-    print(f"Wrote {OUT_SIMPLE}")
+    out = OUT_SIMPLE if dataset == "pastis" else OUT_SIMPLE.with_name(f"tessera_frozen_simple_{dataset}.png")
+    fig.savefig(out, dpi=180, bbox_inches="tight")
+    print(f"Wrote {out}")
 
 
 def main():
@@ -182,6 +189,7 @@ def main():
     fig.savefig(OUT_GRID, dpi=140, bbox_inches="tight")
     print(f"Wrote {OUT_GRID}")
     simple()
+    simple("biomassters")
 
 
 if __name__ == "__main__":
