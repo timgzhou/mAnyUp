@@ -111,17 +111,22 @@ def panel(ax, df, title, pairs=PAIRS):
     ax.spines[["top", "right"]].set_visible(False)
 
 
-def simple(dataset="pastis"):
+DS_TITLE = {"pastis": "PASTIS", "planteur": "PLANTEUR", "biomassters": "BioMassters (centre 128 px)",
+            "yieldsat": "YieldSAT (64 px field tiles)"}
+DS_ORDER = ("pastis", "planteur", "biomassters", "yieldsat")
+
+
+def draw_simple(ax, dataset, legend=True):
     """UNet head only; fixed = composites (what MiSTR's tokens are); MiSTR = task-tuned pool
     attention, unconnected stars labelled by windows per pixel, one colour per pair."""
     f = RES / f"{dataset}_frozen.csv"
     if not f.exists():
-        return
+        ax.set_axis_off(); return False
     df = load(f.name)
     metric = "test_miou" if "test_miou" in df.columns else "test_rmse"
     df["test_miou"] = df[metric]          # (the y column the helpers read)
-    fig, ax = plt.subplots(figsize=(7, 4.8))
     comp = df.loc[[c for c in ("fix-sea", "fix-bimon", "fix-mon", "fix-semi", "fix-raw") if c in df.index]]
+    comp = comp.sort_values("gmacs")
     ax.plot(comp.gmacs, comp.test_miou, "-o", color=GREY, lw=1.2, ms=5, zorder=1)
     for cfg, r in comp.iterrows():
         ax.annotate(LEVEL_NAME[cfg[4:]], (r.gmacs, r.test_miou), xytext=(4, -10), textcoords="offset points",
@@ -133,23 +138,44 @@ def simple(dataset="pastis"):
         for b, xi, yi in zip(bs, x, y):
             ax.annotate(b, (xi, yi), xytext=(-3, 7), textcoords="offset points", fontsize=7, color=COL[pair])
     ax.set_xscale("log")
-    ax.set_xticks([500, 1000, 2000, 5000])
+    ax.xaxis.set_major_locator(matplotlib.ticker.LogLocator(base=10, subs=(1, 2, 5)))
     ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
     ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-    ax.set_xlabel("GMACs per 128 px patch (encoder + head)")
+    ax.set_xlabel("GMACs per sample (encoder + head)")
     ax.set_ylabel("test mIoU" if metric == "test_miou" else "test RMSE (t/ha, lower is better)")
     ax.grid(True, which="major", color="0.9", lw=0.6)
     ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(handles=[Line2D([], [], color=GREY, marker="o", lw=1.2, label="fixed resolution (composites)")] +
-              [Line2D([], [], color=COL[p], marker="*", ms=12, lw=0,
-                      label="MiSTR " + " → ".join(LEVEL_NAME[x] for x in p.split(">"))) for p in pairs],
-              loc="lower right" if metric == "test_miou" else "upper right", fontsize=8, frameon=False)
-    ax.set_title(f"Frozen Tessera-v2-small on {'PASTIS' if dataset == 'pastis' else 'BioMassters (centre 128 px)'}"
-                 " (UNet head, 1 seed)\n"
+    if legend:
+        ax.legend(handles=[Line2D([], [], color=GREY, marker="o", lw=1.2, label="fixed resolution (composites)")] +
+                  [Line2D([], [], color=COL[p], marker="*", ms=12, lw=0,
+                          label="MiSTR " + " → ".join(LEVEL_NAME[x] for x in p.split(">"))) for p in pairs],
+                  loc="lower right" if metric == "test_miou" else "upper right", fontsize=7.5, frameon=False)
+    ax.set_title(DS_TITLE[dataset], fontsize=10)
+    return True
+
+
+def simple(dataset="pastis"):
+    fig, ax = plt.subplots(figsize=(7, 4.8))
+    if not draw_simple(ax, dataset):
+        plt.close(fig); return
+    ax.set_title(f"Frozen Tessera-v2-small on {DS_TITLE[dataset]} (UNet head, 1 seed)\n"
                  "MiSTR: task-tuned attention; numbers = windows per pixel", fontsize=9.5)
     fig.tight_layout()
     out = OUT_SIMPLE if dataset == "pastis" else OUT_SIMPLE.with_name(f"tessera_frozen_simple_{dataset}.png")
     fig.savefig(out, dpi=180, bbox_inches="tight")
+    print(f"Wrote {out}")
+
+
+def simple_all():
+    """the four datasets in one 2 x 2 figure."""
+    fig, axes = plt.subplots(2, 2, figsize=(13, 9.5))
+    for ax, ds in zip(axes.flat, DS_ORDER):
+        draw_simple(ax, ds)
+    fig.suptitle("Frozen Tessera-v2-small: fixed temporal resolution (composites) vs MiSTR with task-tuned "
+                 "attention (UNet head, 1 seed; numbers = windows per pixel)", fontsize=11)
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    out = OUT_SIMPLE.with_name("tessera_frozen_simple_all.png")
+    fig.savefig(out, dpi=150, bbox_inches="tight")
     print(f"Wrote {out}")
 
 
@@ -188,8 +214,9 @@ def main():
     fig.tight_layout(rect=(0, 0.05, 1, 0.97))
     fig.savefig(OUT_GRID, dpi=140, bbox_inches="tight")
     print(f"Wrote {OUT_GRID}")
-    simple()
-    simple("biomassters")
+    for ds in DS_ORDER:
+        simple(ds)
+    simple_all()
 
 
 if __name__ == "__main__":
