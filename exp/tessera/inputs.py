@@ -16,14 +16,17 @@ Temporal levels (a token is one time step of one modality at one pixel):
   raw    every acquisition, its own DOY
   semi   half-month composites (1st-15th, 16th-end), DOY = the 8th / 23rd
   mon    calendar-month composites, DOY = the 15th
+  bimon  2-month composites Oct-Nov, Dec-Jan, Feb-Mar, Apr-May, Jun-Jul, Aug-Sep, DOY = the
+         1st of the 2nd month (they do not nest in seasons: pairs bimon > mon / semi / raw)
   sea    3-month composites Oct-Dec, Jan-Mar, Apr-Jun, Jul-Sep (Task.season = 3), DOY =
          the 15th of the middle month
   uniK   K evenly spaced acquisitions per modality (Tessera's own linspace subsample)
 Composites: S2 per-pixel median of valid frames, S1 mean (the spec reducers). A window with
 no frame for the patch has no token; a pixel with no valid frame in a window has an invalid
 token there.
-Every token also carries the index of its month (0..11) and season (0..3), so a finer level's
-tokens can be matched to the coarse window they refine.
+Every token also carries the index of its window at each coarser level (Tokens.index: season
+0..3, bimon 0..5, month 0..11, half 0..23; -1 where a composite spans several), so a finer
+level's tokens can be matched to the coarse window they refine.
 """
 from __future__ import annotations
 
@@ -50,19 +53,39 @@ def _doy(y, m, d) -> int:
     return dt.date(y, m, d).timetuple().tm_yday
 
 
+# the window index of a token at each composite level (-1: the token spans several windows)
+WINDOW_KEYS = ("season", "bimon", "month", "half")
+LEVEL_KEY = {"sea": "season", "bimon": "bimon", "mon": "month", "semi": "half"}
+LEVEL_W = {"sea": 4, "bimon": 6, "mon": 12, "semi": 24}
+
+
 @dataclass
 class Tokens:
-    """one modality at one level: x (P, T, C) standardized, doy (T,), valid (P, T),
-    month (T,) and season (T,) indices of the window each token lies in."""
+    """one modality at one level: x (P, T, C) standardized, doy (T,), valid (P, T), and index
+    {season, bimon, month, half} -> (T,) the window each token lies in at that level."""
     x: torch.Tensor
     doy: torch.Tensor
     valid: torch.Tensor
-    month: torch.Tensor
-    season: torch.Tensor
+    index: dict
 
     @property
     def T(self):
         return self.x.shape[1]
+
+    @property
+    def month(self):
+        return self.index["month"]
+
+    @property
+    def season(self):
+        return self.index["season"]
+
+    def window(self, level: str) -> torch.Tensor:
+        """(T,) index of each token's window at composite level `level` (sea/bimon/mon/semi)."""
+        return self.index[LEVEL_KEY[level]]
+
+    def take(self, i):
+        return Tokens(self.x[:, i], self.doy[i], self.valid[:, i], {k: v[i] for k, v in self.index.items()})
 
 
 class Patch:
@@ -90,22 +113,28 @@ class Patch:
         mon = np.array([MONTHS.index((d.year, d.month)) for d in dates])
         return mon, mon // 3
 
+    @staticmethod
+    def _date_index(dates) -> dict:
+        mon = np.array([MONTHS.index((d.year, d.month)) for d in dates])
+        half = 2 * mon + (np.array([d.day for d in dates]) > 15)
+        return {"season": mon // 3, "bimon": mon // 2, "month": mon, "half": half}
+
     def _std(self, mod, x):
         mean, std = (S2_MEAN, S2_STD) if mod == "S2" else (S1A_MEAN, S1A_STD)
         return (x - torch.as_tensor(mean, device=x.device)) / torch.as_tensor(std + 1e-9, device=x.device)
 
     def _raw(self, mod) -> Tokens:
         x, v, dates = (self.s2, self.s2_valid, self.d2) if mod == "S2" else (self.s1, self.s1_valid, self.d1)
-        mon, sea = self._date_idx(dates)
         doy = [_doy(d.year, d.month, d.day) for d in dates]
         t = lambda a: torch.as_tensor(np.asarray(a), device=self.device)
-        return Tokens(self._std(mod, x), t(doy).float(), v, t(mon), t(sea))
+        return Tokens(self._std(mod, x), t(doy).float(), v,
+                      {k: t(a) for k, a in self._date_index(dates).items()})
 
     def _composite(self, mod, groups) -> Tokens:
-        """groups: [(frame indices, doy, month, season)] -> one token per non-empty group."""
+        """groups: [(frame indices, doy, {window key: index})] -> one token per non-empty group."""
         x, v = (self.s2, self.s2_valid) if mod == "S2" else (self.s1, self.s1_valid)
-        xs, vs, doys, mons, seas = [], [], [], [], []
-        for idx, doy, mon, sea in groups:
+        xs, vs, doys, inds = [], [], [], []
+        for idx, doy, ind in groups:
             if len(idx) == 0:
                 continue
             g = x[:, idx]
@@ -115,10 +144,10 @@ class Patch:
             else:
                 c = (g * gv[..., None]).sum(1) / gv.sum(1, keepdim=True).clamp(min=1)
             xs.append(torch.nan_to_num(c)); vs.append(gv.any(1))
-            doys.append(doy); mons.append(mon); seas.append(sea)
+            doys.append(doy); inds.append(ind)
         t = lambda a: torch.as_tensor(np.asarray(a), device=self.device)
         return Tokens(self._std(mod, torch.stack(xs, 1)), t(doys).float(), torch.stack(vs, 1),
-                      t(mons), t(seas))
+                      {k: t([d.get(k, -1) for d in inds]) for k in WINDOW_KEYS})
 
     def level(self, name: str, mod: str) -> Tokens:
         key = (name, mod)
@@ -133,21 +162,23 @@ class Patch:
         elif name.startswith("uni"):
             k = int(name[3:])
             r = self._raw(mod)
-            i = torch.as_tensor(np.linspace(0, r.T - 1, min(k, r.T)).astype(int), device=self.device)
-            tok = Tokens(r.x[:, i], r.doy[i], r.valid[:, i], r.month[i], r.season[i])
+            tok = r.take(torch.as_tensor(np.linspace(0, r.T - 1, min(k, r.T)).astype(int), device=self.device))
         elif name == "mon":
-            tok = self._composite(mod, [(np.where(mon == j)[0], _doy(*MONTHS[j], 15), j, j // 3)
-                                        for j in range(12)])
+            tok = self._composite(mod, [(np.where(mon == j)[0], _doy(*MONTHS[j], 15),
+                                         {"month": j, "season": j // 3, "bimon": j // 2}) for j in range(12)])
         elif name == "semi":
             g = []
             for j in range(12):
                 for half, (lo, hi, dd) in enumerate(((1, 15, 8), (16, 31, 23))):
-                    g.append((np.where((mon == j) & (day >= lo) & (day <= hi))[0],
-                              _doy(*MONTHS[j], dd), j, j // 3))
+                    g.append((np.where((mon == j) & (day >= lo) & (day <= hi))[0], _doy(*MONTHS[j], dd),
+                              {"half": 2 * j + half, "month": j, "season": j // 3, "bimon": j // 2}))
             tok = self._composite(mod, g)
+        elif name == "bimon":       # Oct-Nov, Dec-Jan, ..., Aug-Sep; DOY = the 1st of the 2nd month
+            tok = self._composite(mod, [(np.where(mon // 2 == b)[0], _doy(*MONTHS[2 * b + 1], 1),
+                                         {"bimon": b}) for b in range(6)])
         elif name == "sea":
             tok = self._composite(mod, [(np.where(mon // 3 == s)[0], _doy(*MONTHS[3 * s + 1], 15),
-                                         3 * s + 1, s) for s in range(4)])
+                                         {"season": s}) for s in range(4)])
         else:
             raise ValueError(name)
         cache[key] = tok

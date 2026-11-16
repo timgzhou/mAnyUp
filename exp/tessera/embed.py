@@ -3,10 +3,10 @@
     python -m exp.tessera.embed --config sea>mon-b1-attn [--splits train,val,test] [--limit N]
 
 Configurations
-  fix-<level>                    one pass on <level> tokens (sea | mon | semi | raw | uniK)
+  fix-<level>                    one pass on <level> tokens (sea | bimon | mon | semi | raw | uniK)
   <c>><f>-b<n>-<pick>[-joint]    MiSTR, time only, per pixel: a coarse pass on level <c>,
-                                 then each pixel re-encodes n of its coarse windows (seasons if
-                                 c = sea, months if c = mon) with the level-<f> tokens inside
+                                 then each pixel re-encodes n of its coarse windows (seasons,
+                                 2-month, months or half-months for c = sea / bimon / mon / semi) with the level-<f> tokens inside
                                  them (the fine tokens).
       n      windows per pixel; a fractional n (1.5) gives floor(n) windows to every pixel and
              one more to the frac(n) share of pixels with the highest entropy of the coarse
@@ -46,7 +46,9 @@ import torch
 
 from exp.common.paths import FEATURES
 from exp.tessera import model as tm
-from exp.tessera.inputs import PastisPatches, to_patch
+from exp.tessera.inputs import LEVEL_KEY, LEVEL_W, PastisPatches, to_patch
+
+FINENESS = {"sea": 0, "bimon": 1, "mon": 2, "semi": 3, "raw": 4}   # bimon does not nest in sea
 
 OUT = FEATURES / "tessera"
 CHUNK = 4096
@@ -66,18 +68,20 @@ class Cfg:
     def parse(cls, s: str) -> "Cfg":
         if s.startswith("fix-"):
             return cls(s, s[4:])
-        m = re.fullmatch(r"(sea|mon)>(mon|semi|raw)-b([\d.]+)-(attn|tattn|low|rand|fix\d+|fixattn)(-rpx)?(-joint)?", s)
+        m = re.fullmatch(r"(sea|bimon|mon|semi)>(mon|semi|raw)-b([\d.]+)-(attn|tattn|low|rand|fix\d+|fixattn)(-rpx)?(-joint)?", s)
         if not m:
             raise ValueError(f"bad config {s!r}")
+        if FINENESS[m[2]] <= FINENESS[m[1]]:
+            raise ValueError(f"{s}: the fine level must be finer than the coarse one")
         return cls(s, m[1], m[2], float(m[3]), m[4], bool(m[6]), bool(m[5]))
 
     @property
     def win_key(self):          # which index of a token names its coarse window
-        return "season" if self.coarse == "sea" else "month"
+        return LEVEL_KEY[self.coarse]
 
     @property
     def W(self):
-        return 4 if self.coarse == "sea" else 12
+        return LEVEL_W.get(self.coarse, 12)
 
 
 # tattn: task-tuned pool queries per coarse level (exp.tessera.pooltune), [(w, b) S2, (w, b) S1]
@@ -131,7 +135,7 @@ def encode_chunk(m, cfg: Cfg, toks, sl, unc_extra, fixattn_rank, gen, dims):
     C = {"S2": 10, "S1A": 2}
     c_tok = [toks[(cfg.coarse, mo)] for mo in mods]
     for t in c_tok:
-        t.win = t.season if cfg.coarse == "sea" else t.month
+        t.win = t.window(cfg.coarse) if cfg.coarse in LEVEL_W else t.month
     cv = [t.valid[sl] for t in c_tok]
     with torch.autocast("cuda", dtype=torch.bfloat16):
         cp = [tm.coarse_pass(bb, t.x[sl], t.doy, v, keep_trace=cfg.fine is not None and not cfg.joint)
@@ -141,14 +145,14 @@ def encode_chunk(m, cfg: Cfg, toks, sl, unc_extra, fixattn_rank, gen, dims):
     P = cv[0].shape[0]
     W = cfg.W
     score = window_scores(c_tok, cp, W, _TUNED.get(cfg.coarse) if cfg.pick == "tattn" else None) \
-        if cfg.coarse in ("sea", "mon") else None
+        if cfg.coarse in LEVEL_W else None
     nf_tot = torch.zeros(P, device=cv[0].device)
     picks = torch.zeros(W, device=cv[0].device)
     if cfg.fine is None:
         z = [tm.pool(p.h, p.logits) for p in cp]
     else:
         f_tok = [toks[(cfg.fine, mo)] for mo in mods]
-        f_win = [getattr(t, cfg.win_key) for t in f_tok]
+        f_win = [t.window(cfg.coarse) for t in f_tok]
         fv = [t.valid[sl] for t in f_tok]
         avail = torch.zeros(P, cfg.W, dtype=torch.bool, device=score.device)
         for w, v in zip(f_win, fv):                    # a window with a valid fine token

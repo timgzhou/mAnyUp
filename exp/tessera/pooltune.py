@@ -30,7 +30,7 @@ from torch import nn
 from exp.common.metrics import SegMeter
 from exp.tessera import model as tm
 from exp.tessera.embed import OUT
-from exp.tessera.inputs import PastisPatches, to_patch
+from exp.tessera.inputs import LEVEL_W, PastisPatches, to_patch
 from manyup.data.datasets.pastis import CLASS_NAMES
 
 NC, VOID = 19, 19
@@ -38,7 +38,7 @@ NC, VOID = 19, 19
 
 @torch.no_grad()
 def build_cache(m, coarse: str, split: str, n_px: int, dev, workers=6, seed=0, limit=None):
-    W = 4 if coarse == "sea" else 12
+    W = LEVEL_W[coarse]
     D = tm.Dims.of(m).D
     ds = PastisPatches(split, limit=limit)
     rng = np.random.default_rng(seed)
@@ -54,7 +54,7 @@ def build_cache(m, coarse: str, split: str, n_px: int, dev, workers=6, seed=0, l
         px = torch.as_tensor(rng.choice(lab, min(n_px, len(lab)), replace=False), device=dev)
         for mod, bb in (("S2", m.s2_backbone), ("S1A", m.s1_backbone)):
             t = pt.level(coarse, mod)
-            win = t.season if coarse == "sea" else t.month
+            win = t.window(coarse)
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 p = tm.coarse_pass(bb, t.x[px], t.doy, t.valid[px], keep_trace=False)
             h = torch.zeros(len(px), W, D, dtype=torch.bfloat16, device=dev)
@@ -149,8 +149,8 @@ def train(m, c_tr, c_va, tune: bool, epochs, lr, seed, dev):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--coarse", required=True, choices=("sea", "mon"))
-    ap.add_argument("--px_train", type=int, default=None, help="pixels per train patch (sea 1024, mon 512)")
+    ap.add_argument("--coarse", required=True, choices=("sea", "bimon", "mon", "semi"))
+    ap.add_argument("--px_train", type=int, default=None, help="pixels per train patch (default sea 1024, bimon 768, mon 512, semi 256)")
     ap.add_argument("--px_val", type=int, default=256)
     ap.add_argument("--epochs", type=int, default=15)
     ap.add_argument("--lr", type=float, default=1e-3)
@@ -161,7 +161,7 @@ def main():
     m = tm.load(dev)
     out = OUT / (f"pooltune_{a.coarse}" + (f"_lim{a.limit_debug}" if a.limit_debug else ""))
     out.mkdir(parents=True, exist_ok=True)
-    n_tr = a.px_train or (1024 if a.coarse == "sea" else 512)
+    n_tr = a.px_train or {"sea": 1024, "bimon": 768, "mon": 512, "semi": 256}[a.coarse]   # ~6-9 GB cache
     caches = {}
     for split, n in (("train", n_tr), ("val", a.px_val)):
         f = out / f"cache_{split}.pt"
@@ -178,7 +178,7 @@ def main():
         net, best = train(m, caches["train"], caches["val"], tune, a.epochs, a.lr, a.seed, dev)
         nets[tune] = net
         res[f"{'tuned' if tune else 'frozen'}_val_miou"] = best
-    W = 4 if a.coarse == "sea" else 12
+    W = LEVEL_W[a.coarse]
     top_f, top_t = top_window(nets[False], caches["val"]), top_window(nets[True], caches["val"])
     res["picks_pretrained"] = (torch.bincount(top_f, minlength=W).float() / len(top_f)).tolist()
     res["picks_tuned"] = (torch.bincount(top_t, minlength=W).float() / len(top_t)).tolist()
