@@ -28,14 +28,14 @@ import torch.nn.functional as F
 from torch import nn
 
 from exp.tessera import model as tm
-from exp.tessera.inputs import DATASETS, LEVEL_W, to_patch
+from exp.tessera.inputs import DATASETS, level_w, to_patch
 from exp.tessera.tasks import SPECS, Spec
 
 
 @torch.no_grad()
 def build_cache(m, coarse: str, split: str, n_px: int, dev, workers=6, seed=0, limit=None,
                 dataset="pastis"):
-    W = LEVEL_W[coarse]
+    W = level_w(coarse, DATASETS[dataset]["n_months"])
     D = tm.Dims.of(m).D
     ds = DATASETS[dataset]["items"](split, limit)
     spec = SPECS[dataset]
@@ -54,13 +54,14 @@ def build_cache(m, coarse: str, split: str, n_px: int, dev, workers=6, seed=0, l
         for mod, bb in (("S2", m.s2_backbone), ("S1A", m.s1_backbone)):
             t = pt.level(coarse, mod)
             win = t.window(coarse)
-            with torch.autocast("cuda", dtype=torch.bfloat16):
-                p = tm.coarse_pass(bb, t.x[px], t.doy, t.valid[px], keep_trace=False)
             T = t.T
             h = torch.zeros(len(px), T_max[mod], D, dtype=torch.bfloat16, device=dev)
             v = torch.zeros(len(px), T_max[mod], dtype=torch.bool, device=dev)
             wi = torch.zeros(len(px), T_max[mod], dtype=torch.int8, device=dev)
-            h[:, :T] = p.h.to(torch.bfloat16); v[:, :T] = t.valid[px]; wi[:, :T] = win.to(torch.int8)
+            if T:                    # (an empty modality stays all-masked zeros: pools to 0)
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    p = tm.coarse_pass(bb, t.x[px], t.doy, t.valid[px], keep_trace=False)
+                h[:, :T] = p.h.to(torch.bfloat16); v[:, :T] = t.valid[px]; wi[:, :T] = win.to(torch.int8)
             H[mod].append(h.cpu()); V[mod].append(v.cpu()); WI[mod].append(wi.cpu())
         Y.append(spec.target(y[px.cpu()]))
         if i % 300 == 0:
@@ -171,6 +172,8 @@ def main():
     out = spec.out / (f"pooltune_{a.coarse}" + (f"_lim{a.limit_debug}" if a.limit_debug else ""))
     out.mkdir(parents=True, exist_ok=True)
     n_tr = a.px_train or {"sea": 1024, "bimon": 768, "mon": 512, "semi": 256}[a.coarse]   # ~6-9 GB cache
+    if DATASETS[a.dataset]["n_months"] == 24:      # twice the windows per pixel (YieldSAT)
+        n_tr //= 2
     caches = {}
     for split, n in (("train", n_tr), ("val", a.px_val)):
         f = out / f"cache_{split}.pt"
@@ -188,7 +191,7 @@ def main():
         net, best = train(m, caches["train"], caches["val"], tune, a.epochs, a.lr, a.seed, dev, spec)
         nets[tune] = net
         res[f"{'tuned' if tune else 'frozen'}_val_{spec.metric}"] = best
-    W = LEVEL_W[a.coarse]
+    W = level_w(a.coarse, DATASETS[a.dataset]["n_months"])
     top_f, top_t = top_window(nets[False], caches["val"]), top_window(nets[True], caches["val"])
     res["picks_pretrained"] = (torch.bincount(top_f, minlength=W).float() / len(top_f)).tolist()
     res["picks_tuned"] = (torch.bincount(top_t, minlength=W).float() / len(top_t)).tolist()

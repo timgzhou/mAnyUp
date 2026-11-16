@@ -135,7 +135,7 @@ def train_head(kind, a, xs, cfg_dir, dev, spec: Spec):
     if (out / "result.json").exists() and not a.limit:
         print(f"{kind}: {out / 'result.json'} exists, skip"); return
     net = build(kind, spec.n_out).to(dev).to(memory_format=torch.channels_last)
-    gm = head_gmacs(net)
+    gm = head_gmacs(net, xs["train"][0].shape[1])
     print(f"{cfg_dir.name} [{kind}]: head {sum(p.numel() for p in net.parameters()) / 1e6:.2f}M params, "
           f"{gm:.2f} GMACs/patch", flush=True)
     opt = torch.optim.AdamW(net.parameters(), a.lr, weight_decay=1e-2)

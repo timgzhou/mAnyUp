@@ -46,7 +46,7 @@ import torch
 
 from exp.common.paths import FEATURES
 from exp.tessera import model as tm
-from exp.tessera.inputs import DATASETS, LEVEL_KEY, LEVEL_W, to_patch
+from exp.tessera.inputs import DATASETS, LEVEL_KEY, LEVEL_W, level_w, to_patch
 from exp.tessera.tasks import SPECS
 
 FINENESS = {"sea": 0, "bimon": 1, "mon": 2, "semi": 3, "raw": 4}   # bimon does not nest in sea
@@ -64,6 +64,7 @@ class Cfg:
     pick: str = "attn"
     joint: bool = False
     rpx: bool = False           # fractional n: the extra window to RANDOM pixels (control)
+    nm: int = 12                # months in the dataset's window (YieldSAT: 24), set by run()
 
     @classmethod
     def parse(cls, s: str) -> "Cfg":
@@ -82,7 +83,7 @@ class Cfg:
 
     @property
     def W(self):
-        return LEVEL_W.get(self.coarse, 12)
+        return level_w(self.coarse, self.nm) if self.coarse in LEVEL_W else self.nm
 
 
 # tattn: task-tuned pool queries per coarse level (exp.tessera.pooltune), [(w, b) S2, (w, b) S1]
@@ -95,6 +96,8 @@ def window_scores(coarse_tok, cp, W, tuned=None):
     P = cp[0].logits.shape[0]
     s = torch.zeros(P, W, device=cp[0].logits.device)
     for i, (tok, p) in enumerate(zip(coarse_tok, cp)):
+        if p is None:                   # a modality without tokens (YieldSAT S1)
+            continue
         lg = p.logits if tuned is None else \
             (p.h.float() @ tuned[i][0].T + tuned[i][1])[..., 0].masked_fill(~p.valid, tm.NEG)
         w = torch.softmax(lg, 1)
@@ -140,7 +143,9 @@ def encode_chunk(m, cfg: Cfg, toks, sl, unc_extra, fixattn_rank, gen, dims):
     cv = [t.valid[sl] for t in c_tok]
     with torch.autocast("cuda", dtype=torch.bfloat16):
         cp = [tm.coarse_pass(bb, t.x[sl], t.doy, v, keep_trace=cfg.fine is not None and not cfg.joint)
-              for bb, t, v in zip(bbs, c_tok, cv)]
+              if t.T else None for bb, t, v in zip(bbs, c_tok, cv)]
+    # an empty modality pools to zeros, as Tessera's AttentionPooling does for T = 0
+    zero = lambda: torch.zeros(cv[0].shape[0], dims.D, device=cv[0].device)
     nc = [v.sum(1) for v in cv]
     macs = sum(tm.macs_tokens(dims, C[mo], n, n) for mo, n in zip(mods, nc)) + tm.macs_reducer(dims)
     P = cv[0].shape[0]
@@ -150,7 +155,7 @@ def encode_chunk(m, cfg: Cfg, toks, sl, unc_extra, fixattn_rank, gen, dims):
     nf_tot = torch.zeros(P, device=cv[0].device)
     picks = torch.zeros(W, device=cv[0].device)
     if cfg.fine is None:
-        z = [tm.pool(p.h, p.logits) for p in cp]
+        z = [tm.pool(p.h, p.logits) if p is not None else zero() for p in cp]
     else:
         f_tok = [toks[(cfg.fine, mo)] for mo in mods]
         f_win = [t.window(cfg.coarse) for t in f_tok]
@@ -162,6 +167,8 @@ def encode_chunk(m, cfg: Cfg, toks, sl, unc_extra, fixattn_rank, gen, dims):
         picks = sel.float().sum(0)
         z = []
         for i, (bb, t, w, v, p, mo) in enumerate(zip(bbs, f_tok, f_win, fv, cp, mods)):
+            if p is None:
+                z.append(zero()); continue
             fs = sel[:, w] & v                              # (P, Tf) fine tokens re-encoded
             nf = fs.sum(1)
             nf_tot += nf
@@ -181,7 +188,7 @@ def encode_chunk(m, cfg: Cfg, toks, sl, unc_extra, fixattn_rank, gen, dims):
     with torch.autocast("cuda", dtype=torch.bfloat16):
         e = tm.fuse(m, z[0], z[1]).float()
     sc = score.sum(0) if score is not None else torch.zeros(1, device=e.device)
-    return e, macs, nc[0] + nc[1], nf_tot, picks, sc, sum((~v.any(1)).sum() for v in cv)
+    return e, macs, nc[0] + nc[1], nf_tot, picks, sc, sum((~v.any(1)).sum() for v in cv if v.shape[1])
 
 
 def run(cfg: Cfg, split: str, m, dims, device, limit=None, workers=6, seed=0, dataset="pastis"):
@@ -189,13 +196,15 @@ def run(cfg: Cfg, split: str, m, dims, device, limit=None, workers=6, seed=0, da
         if lv and not lv.startswith("uni") and lv not in DATASETS[dataset]["levels"]:
             raise ValueError(f"{dataset} has no level {lv!r}")
     ds = DATASETS[dataset]["items"](split, limit)
+    cfg.nm = DATASETS[dataset]["n_months"]
+    HW = DATASETS[dataset]["hw"]
     OUT = SPECS[dataset].out            # (shadows the module's PASTIS root)
     out_dir = OUT / (cfg.name + (f"_lim{limit}" if limit else ""))
     out_dir.mkdir(parents=True, exist_ok=True)
-    emb = np.lib.format.open_memmap(out_dir / f"{split}.npy.tmp", "w+", np.float16, (len(ds), 128, 128, 128))
+    emb = np.lib.format.open_memmap(out_dir / f"{split}.npy.tmp", "w+", np.float16, (len(ds), HW, HW, 128))
     tgt_path = OUT / f"targets_{split}{'_lim' + str(limit) if limit else ''}.npy"
     tgt = None if tgt_path.exists() else np.zeros(
-        (len(ds), 128, 128), np.int16 if SPECS[dataset].kind == "classification" else np.float32)
+        (len(ds), HW, HW), np.int16 if SPECS[dataset].kind == "classification" else np.float32)
     # uncertainty (fractional n): entropy of the fix-<coarse> head's prediction
     unc = thr = None
     if cfg.fine and cfg.n != math.floor(cfg.n) and not cfg.rpx:
@@ -251,7 +260,7 @@ def run(cfg: Cfg, split: str, m, dims, device, limit=None, workers=6, seed=0, da
         tmp = tgt_path.with_suffix(f".{os.getpid()}.tmp.npy")
         np.save(tmp, tgt)
         os.replace(tmp, tgt_path)
-    npx = len(ds) * 128 * 128
+    npx = len(ds) * HW * HW
     stats["window_picks"] = (picks_tot / npx).tolist()
     stats["window_attention"] = (score_tot / npx).tolist()
     stats["mean_gmacs"] = float(np.mean(stats["gmacs"]))
