@@ -38,6 +38,9 @@ HEADS = [("unet", "UNet head (spatial context)", "pastis_frozen.csv"),
          ("linear", "per-pixel linear head", "pastis_frozen_linear.csv")]
 PAIRS = ["sea>mon", "sea>raw", "mon>raw"]
 COL = dict(zip(PAIRS, plt.get_cmap("Set2").colors[:3]))
+COL.update({"bimon>mon": "#e7298a", "mon>semi": "#66a61e", "semi>raw": "#d95f02"})
+SIMPLE_PAIRS = ["sea>mon", "bimon>mon", "mon>semi", "mon>raw", "semi>raw"]
+LEVEL_NAME = {"sea": "seasonal", "bimon": "2-month", "mon": "monthly", "semi": "half-month", "raw": "raw"}
 FIXED_LABEL = {"sea": "sea", "mon": "mon", "semi": "½-mon", "raw": "raw",
                "uni8": "8", "uni16": "16", "uni24": "24"}
 GREY = "0.45"
@@ -112,13 +115,14 @@ def simple():
     """UNet head only; fixed = composites (what MiSTR's tokens are); MiSTR = task-tuned pool
     attention, sea>mon and mon>raw, unconnected stars labelled by windows per pixel."""
     df = load("pastis_frozen.csv")
-    fig, ax = plt.subplots(figsize=(6.2, 4.4))
-    comp = df.loc[[c for c in ("fix-sea", "fix-mon", "fix-semi", "fix-raw") if c in df.index]]
+    fig, ax = plt.subplots(figsize=(7, 4.8))
+    comp = df.loc[[c for c in ("fix-sea", "fix-bimon", "fix-mon", "fix-semi", "fix-raw") if c in df.index]]
     ax.plot(comp.gmacs, comp.test_miou, "-o", color=GREY, lw=1.2, ms=5, zorder=1)
     for cfg, r in comp.iterrows():
-        ax.annotate({"sea": "seasonal", "mon": "monthly", "semi": "half-month", "raw": "raw"}[cfg[4:]],
-                    (r.gmacs, r.test_miou), xytext=(4, -10), textcoords="offset points", fontsize=8, color="0.35")
-    for pair in ("sea>mon", "mon>raw"):
+        ax.annotate(LEVEL_NAME[cfg[4:]], (r.gmacs, r.test_miou), xytext=(4, -10), textcoords="offset points",
+                    fontsize=8, color="0.35")
+    pairs = [p for p in SIMPLE_PAIRS if any(k.startswith(p + "-") and k.endswith("-tattn") for k in df.index)]
+    for pair in pairs:
         bs, x, y = series(df, pair, "tattn", ("0.25", "0.5", "1", "1.5", "2", "3"))
         ax.plot(x, y, "*", color=COL[pair], ms=12, mec="white", mew=0.6, lw=0, zorder=3)
         for b, xi, yi in zip(bs, x, y):
@@ -131,9 +135,9 @@ def simple():
     ax.set_ylabel("test mIoU")
     ax.grid(True, which="major", color="0.9", lw=0.6)
     ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(handles=[Line2D([], [], color=GREY, marker="o", lw=1.2, label="fixed resolution (composites)"),
-                       Line2D([], [], color=COL["sea>mon"], marker="*", ms=12, lw=0, label="MiSTR seasonal → monthly"),
-                       Line2D([], [], color=COL["mon>raw"], marker="*", ms=12, lw=0, label="MiSTR monthly → raw")],
+    ax.legend(handles=[Line2D([], [], color=GREY, marker="o", lw=1.2, label="fixed resolution (composites)")] +
+              [Line2D([], [], color=COL[p], marker="*", ms=12, lw=0,
+                      label="MiSTR " + " → ".join(LEVEL_NAME[x] for x in p.split(">"))) for p in pairs],
               loc="lower right", fontsize=8, frameon=False)
     ax.set_title("Frozen Tessera-v2-small on PASTIS (UNet head, 1 seed)\n"
                  "MiSTR: task-tuned attention; numbers = windows per pixel", fontsize=9.5)
