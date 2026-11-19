@@ -1,13 +1,13 @@
 """Appendix figure: MiSTR spends its compute unevenly over samples.
 
-    [density of high-resolution tokens per test sample] [4 test samples: S2 composite over label]
+    [density of high-resolution tokens per test sample] [4 token bins x 3 test samples: S2 | label]
 
 PASTIS, round-1 MiSTR S8Tsea+S4Tmon q 50 % (Fig 16's run), seed 0, threshold refit on val as at
 test time. Counts: exp.bench.mistr_crop_spread (results/pastis/crop_spread/<run>.pt, the whole
 test split); high-resolution tokens = crops x the fine tokens one crop adds (from the run's own
-trace: (tokens_per_block - fixed S8Tsea's) / crops). The samples sit at the 5 / 35 / 65 / 95th
-percentile of that count among test tiles >= 70 % labelled, ordered left to right by count; the
-counts are not printed (the figure shows the content, the histogram the spread). Each picked
+trace: (tokens_per_block - fixed S8Tsea's) / crops). Samples: 3 per bin of 50 / 1000 / 2000 /
+2900 +- 50 tokens (shaded on the histogram, named above each column), drawn at random (--seed)
+among the bin's test tiles >= 70 % labelled (relaxed only if a bin has fewer than 3). Each picked
 sample's count is recomputed here and must match the stored one within 5 % (bf16 differs across processes and batch sizes).
 Composite = per-pixel median of the season mean composites the model sees (RGB, one stretch per
 tile); label in Fig 16's palette (grey: void).
@@ -36,7 +36,9 @@ from manyup.data.guidance import S2_RGB  # noqa: E402
 from manyup.mistr.data_cpu import Collate, Paired  # noqa: E402
 
 TASK, PAIR, Q = "pastis", "S8Tsea+S4Tmon", "50"
-QUANTILES = (0.05, 0.35, 0.65, 0.95)
+BINS = (50, 1000, 2000, 2900)     # high-resolution tokens per sample: bin centres (user 2026-11-19)
+HALF = 50                          # +- half width
+N_PER_BIN = 3
 MIN_LABELLED = 0.7
 OUT = pathlib.Path("figures/paper/26_MiSTR-per-sample-compute.pdf")
 INFO = pathlib.Path("figures/per_sample_compute/info.json")    # the picked samples (not a figure)
@@ -73,6 +75,7 @@ def label_rgb(target):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--min_labelled", type=float, default=MIN_LABELLED)
+    ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
     # round 1's run (ss.checkpoint also matches the stage-1-only warm-up checkpoints, _ep50)
     import glob
@@ -97,65 +100,87 @@ def main():
         y = col([ds[i]]).target[0].numpy()
         labelled.append(float(((y >= 0) & (y != void)).mean()))
     labelled = np.array(labelled)
-    ok = np.where(labelled >= a.min_labelled)[0]
-    picks = []
-    for q in QUANTILES:
-        target = np.quantile(tok[ok], q)
-        cand = [i for i in ok[np.argsort(np.abs(tok[ok] - target))] if i not in picks]
-        picks.append(int(cand[0]))
-    picks.sort(key=lambda i: tok[i])
+    rng = np.random.default_rng(a.seed)
+    picks = []                              # [(bin centre, [sample indices])]
+    for c in BINS:
+        inbin = np.abs(tok - c) <= HALF
+        for m in (a.min_labelled, 0.5, 0.25):   # (relaxed only if the bin has < N labelled tiles)
+            cand = np.where(inbin & (labelled >= m))[0]
+            if len(cand) >= N_PER_BIN:
+                break
+        if m != a.min_labelled:
+            print(f"note: bin {c}: labelled share relaxed to {m} ({len(cand)} candidates)")
+        print(f"bin {c} +- {HALF}: {int(inbin.sum())} test samples, {len(cand)} candidates")
+        picks.append((c, sorted(rng.choice(cand, N_PER_BIN, replace=False).tolist(),
+                                key=lambda i: tok[i])))
     info = []
-    samples = []
-    for i in picks:
-        item = ds[i]
-        r = ss.compute(task, model, sel, col([item]))
-        # (bf16 at batch 1 vs the stored batch-32 pass: a few windows at the threshold may flip)
-        # (and bf16 differs across processes: +-3 crops seen on the same sample between runs)
-        if abs(r["crops"] - int(counts[i])) > max(5, 0.05 * counts[i]):
-            raise SystemExit(f"sample {i}: recomputed {r['crops']} crops != stored {int(counts[i])}")
-        if r["crops"] != int(counts[i]):
-            print(f"note: sample {i} recomputed {r['crops']} vs stored {int(counts[i])} crops")
-        samples.append((composite(task, item[1].modalities["S2"]), label_rgb(r["target"])))
-        info.append({"index": i, "tile": ds.ds.sample_id(i), "crops": int(counts[i]),
-                     "crops_recomputed": int(r["crops"]),
-                     "hr_tokens": float(tok[i]), "labelled": round(float(labelled[i]), 3),
-                     "quantile": round(float((tok[ok] < tok[i]).mean()), 3)})
-        print(json.dumps(info[-1]), flush=True)
+    samples = {}
+    for c, idx in picks:
+        for i in idx:
+            item = ds[i]
+            r = ss.compute(task, model, sel, col([item]))
+            # (bf16 at batch 1 vs the stored batch-32 pass, and across processes: a few windows at
+            # the threshold may flip; +-3 crops seen on the same sample between runs)
+            if abs(r["crops"] - int(counts[i])) > max(5, 0.05 * counts[i]):
+                raise SystemExit(f"sample {i}: recomputed {r['crops']} crops != stored {int(counts[i])}")
+            samples[i] = (composite(task, item[1].modalities["S2"]), label_rgb(r["target"]))
+            info.append({"bin": c, "index": i, "tile": ds.ds.sample_id(i), "crops": int(counts[i]),
+                         "crops_recomputed": int(r["crops"]), "hr_tokens": float(tok[i]),
+                         "labelled": round(float(labelled[i]), 3),
+                         "quantile": round(float((tok < tok[i]).mean()), 3)})
+            print(json.dumps(info[-1]), flush=True)
 
     with plt.rc_context({"font.size": 8, "axes.titlesize": 8, "axes.labelsize": 8,
                          "xtick.labelsize": 7, "ytick.labelsize": 7,
                          "font.family": ["Liberation Serif", "DejaVu Sans"],
                          "mathtext.fontset": "stix", "pdf.fonttype": 42}):
-        fig = plt.figure(figsize=(6.875, 2.3), facecolor=rp.SURFACE)
-        gs = fig.add_gridspec(2, 6, width_ratios=[2.6, .12, 1, 1, 1, 1], wspace=.04, hspace=.04,
-                              left=.06, right=.995, bottom=.17, top=.86)
+        fig = plt.figure(figsize=(6.875, 2.75), facecolor=rp.SURFACE)
+        widths = [3.4, .3]
+        for j in range(len(BINS)):
+            widths += [1, 1] + ([.32] if j < len(BINS) - 1 else [])
+        gs = fig.add_gridspec(N_PER_BIN, len(widths), width_ratios=widths, wspace=.03,
+                              hspace=.05, left=.05, right=.995, bottom=.12, top=.84)
         ax = fig.add_subplot(gs[:, 0])
-        bins = np.linspace(0, np.percentile(tok, 99.5), 31)
-        ax.hist(np.clip(tok, 0, bins[-1]), bins=bins, density=True, color=bp.OURS, alpha=.85,
-                edgecolor=rp.SURFACE, linewidth=.4)
-        ax.axvline(tok.mean(), color=rp.INK, lw=.9, ls="--")
+        edges = np.linspace(0, np.percentile(tok, 99.5), 31)
+        ax.hist(np.clip(tok, 0, edges[-1]), bins=edges, density=True, color=bp.OURS, alpha=.85,
+                edgecolor=rp.SURFACE, linewidth=.4, zorder=2)
+        for c in BINS:              # the sampled bins
+            ax.axvspan(max(0, c - HALF), c + HALF, color=rp.INK, alpha=.18, lw=0, zorder=1)
+        ax.axvline(tok.mean(), color=rp.INK, lw=.9, ls="--", zorder=3)
         ax.text(tok.mean(), ax.get_ylim()[1] * .97, " mean", va="top", ha="left", fontsize=7)
         ax.set_xlabel("high-resolution tokens per sample")
         ax.set_ylabel("density")
         ax.set_facecolor(rp.SURFACE)
-        ax.grid(alpha=.2, lw=.5)
-        ax.set_axisbelow(True)
         ax.spines[["top", "right"]].set_visible(False)
         ax.set_yticks([])
         ax.set_title("PASTIS test split", loc="left", fontweight="bold", pad=6)
-        for j, (img, lab_img) in enumerate(samples):
-            for row, im in enumerate((img, lab_img)):
-                a_ = fig.add_subplot(gs[row, 2 + j])
-                a_.imshow(im, interpolation="nearest")
-                a_.set_xticks([])
-                a_.set_yticks([])
-                for s in a_.spines.values():
-                    s.set_linewidth(.4)
-                if j == 0:
-                    a_.set_ylabel(("S2 composite", "label")[row], fontsize=7)
-        x0 = fig.axes[1].get_position().x0
-        x1 = fig.axes[-1].get_position().x1
-        fig.text((x0 + x1) / 2, .93, "fewer high-resolution tokens  $\\longrightarrow$  more",
+        col0 = 2
+        for j, (c, idx) in enumerate(picks):
+            for row, i in enumerate(idx):
+                for k_, im in enumerate(samples[i]):
+                    a_ = fig.add_subplot(gs[row, col0 + k_])
+                    a_.imshow(im, interpolation="nearest")
+                    a_.set_xticks([])
+                    a_.set_yticks([])
+                    for sp in a_.spines.values():
+                        sp.set_linewidth(.4)
+                    if row == 0:        # sub-column heads: input | label
+                        a_.set_title(("input (S2)", "label")[k_], fontsize=6.5, pad=2)
+                        if k_ == 0:
+                            left = a_.get_position().x0
+                        else:
+                            right = a_.get_position().x1
+            # the bin's head over its two sub-columns, underlined across both
+            fig.text((left + right) / 2, .905, f"{c:,} $\pm$ {HALF} tokens", ha="center",
+                     va="bottom", fontsize=7.5, fontweight="bold")
+            fig.add_artist(plt.Line2D([left, right], [.9, .9], color=rp.INK, lw=.6))
+            if j < len(picks) - 1:  # a divider in the gap before the next bin
+                nxt = gs[0, col0 + 3].get_position(fig).x0
+                xm = (right + nxt) / 2
+                fig.add_artist(plt.Line2D([xm, xm], [.12, .93], color=rp.INK, lw=.5, alpha=.5))
+            col0 += 3
+        x0, x1 = fig.axes[1].get_position().x0, fig.axes[-1].get_position().x1
+        fig.text((x0 + x1) / 2, .975, "fewer high-resolution tokens  $\longrightarrow$  more",
                  ha="center", va="bottom")
         OUT.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(OUT, facecolor=rp.SURFACE, bbox_inches="tight", pad_inches=.02)
