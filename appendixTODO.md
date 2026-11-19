@@ -21,9 +21,29 @@ one trained model. A core contribution with no direct accuracy evidence.
     seed 0 = 18 runs (`mxatt_*`); one_way rerun too so all three share the identical stage 1 (paired comparison)
   - smoke 2026-11-18 (kn122): joint + fine_reads_coarse train/test fine, peak 8 GB at S8+S4 q.5; smoke GMACs
     joint 57.9 > one_way 41.5 > fine_reads_coarse 25.1
-- [ ] Table or small figure for App. G: test mIoU vs GMACs per variant, next to Table 3; check that §3.3
+- 2026-11-18 23:30 seed-0 results (stage 2 from shared stage 1; test mIoU @ GMACs; d vs one_way):
+  S16+S8 q.125 one_way 47.42@2.7, joint +0.90 x1.67, frc -1.31 x0.92 | q.25 49.33@3.7, joint +0.24 x1.53, frc -2.71 x0.85
+  S8+S4  q.125 55.33@16.7, joint +0.33 x1.72, frc -0.61 x0.88 | q.25 56.08@23.3, joint +0.35 x1.66, frc -1.54 x0.79
+  S8+S4  q.5   57.27@40.4, joint +0.33 x1.47, frc -1.99 x0.63 | S16+S8 q.5 joint + frc rerun (kn016 no CUDA / launcher
+  died on env), jobs 7770716/7770734. One-way dominates the frontier: joint q.25 (38.7 GMACs, 56.43) < one_way q.5
+  (40.4, 57.27). one_way-from-shared-S1 matches fig 03 seed 0 within +-0.6
+- Gotcha: the App. B session (sbs1_*) trained the SAME 18 stage-1 runs concurrently (same names, same ckpt path);
+  wasted GPU-h, but every mxatt stage 2 started after both copies' last write, so all 3 modes share one init
+- [x] ALL 54 DONE 2026-11-19 09:20 (3 seeds; test mIoU mean+-sd @ GMACs; d vs one_way):
+  S16+S8 q.125 one_way 47.63+-.19@2.7 | joint +0.32 @4.5 | frc -1.71 @2.5
+  S16+S8 q.25  one_way 49.47+-.29@3.7 | joint +0.02 @5.7 | frc -2.87 @3.2
+  S16+S8 q.5   one_way 51.59+-.21@5.5 | joint -0.24 @7.8 | frc -3.76 @4.2
+  S8+S4  q.125 one_way 55.49+-.72@16.9 | joint +0.24 @29.7 | frc -1.00 @14.8
+  S8+S4  q.25  one_way 56.38+-.57@23.5 | joint +0.27 @38.9 | frc -1.60 @18.4
+  S8+S4  q.5   one_way 57.21+-.27@40.1 | joint +0.22 @58.9 | frc -2.05 @25.3
+  joint = one_way within seed noise at 1.4-1.8x GMACs; frc loses 1-3.8 mIoU; one_way q.5 beats joint q.25 at ~equal cost
+- [x] App. G figure + table IN OVERLEAF 2026-11-19 (user OK): figs/24_one-way-attention-trained.pdf (fig:oneway-trained) +
+      table/oneway-trained.tex (tab:oneway-trained), `python -m exp.viz.oneway_attn_trained --paper`; X_suppl opening -> "keeps the
+      accuracy at a large saving"; new paragraph (within 0.4 mIoU of self-attn at 57-71% GMACs; cross -1.0..-3.8 at 8-36% less);
+      3_method:75 "verifies empirically" kept (now backed). Test-compiled clean. Old line was: Table or small figure for App. G: test mIoU vs GMACs per variant, next to Table 3; check that §3.3
       "verifies empirically" and App. G "trades a little bit of performance" match the numbers
-- [ ] If the gaps are small relative to seed noise, add seeds 1 + 2 of S2 (S2SEEDS="1 2" ARMS=S2; S1 exists)
+- [ ] Seeds 1 + 2 of S2 LAUNCHED 2026-11-18 ~23:50 (36 chains, init_from the mxs1 seed-1/2 warm-up ckpts, log
+      `logs/launch_attn_ablation_s12_2026-11-18.log`); then the App. G table as 3-seed means
 - Reference, earlier protocol (2026-10-26, PASTIS, entropy + attention selector, 1 run each,
   `results/pastis/mixres.csv`, `model.attn` joint / cross_hr / cross): one-way = joint -0.8..+0.8 mIoU at
   25-38% fewer GMACs; cross-only loses 0.5-4.7 mIoU. Over 36 configs trained both ways: one-way -0.4 mIoU mean,
@@ -47,20 +67,36 @@ compute variance, no training cost. All appendix-only (extend `apx:throughput`),
     MiSTR seed-0 run of fig 21 (`logs/tpt_runs_pastis_{tiny,base}.txt`, 31 + 15), batch 32 / 8 / 2 at 64 / 128 / 256
     (equal pixels per batch), L40S, jobs `tpt_{tiny,base}_t{64,128,256}` -> `results/pastis/throughput_tile.csv`
   - smoke (bs8): 128 px Tiny S16+S8 q25 27 GMACs vs fixed S8Tsea 99 (64 px: 3.6 vs 10.4); crops scale ~ area
-  - [ ] figure: latency vs GMACs per tile size; add the new Base H100 runs of (d) once they land
+  - baselines (user 2026-11-19): APT (24) + vid-TLDR (36) PASTIS Tiny runs of fig 21, jobs tpt_bl_t{64,128,256};
+    they tile at every patch size (S12 too); OOM -> batch halved, still OOM at batch 1 -> an `oom` row
+    (vid-TLDR S8Tmon at 256 px needs > 44 GB even at batch 1: dense attention maps). No UPA (user)
+  - [x] figure DRAFTED 2026-11-19: `figures/paper/25_MiSTR-throughput-tiles.pdf` = `exp.viz.tile_throughput`
+    (Fig 21 style; rows Tiny / Base, columns 64 / 128 / 256 px; latency x, test mIoU y; OOM runs listed in the log)
 - [ ] (b) Peak memory: `peak_mem_gb` (incl. cached test data) + `peak_mem_run_gb` (above weights + data) in the same
       csv as (a); training peak in the logs ("peak mem ... GB")
 - [ ] (c) Per-sample compute spread on test. LAUNCHED 2026-11-18: `exp.bench.mistr_crop_spread` over the 71 seed-0
       fig 03 MiSTR runs (jobs `cs_<task>`) -> `results/<task>/crop_spread.csv` (crop-count percentiles) +
       `crop_spread/<run>.pt` (per-sample counts); per-sample GMACs = crop-free pass + per-crop cost x crops (as
       `round1_main.mistr_cost`). Check: PASTIS S16+S8 q25 mean 48.61 = recorded 48.6; p5/p50/p95 = 0/42/117 crops
+  - [ ] per-sample figure (user 2026-11-19): density of high-res tokens per sample + 4 test samples (S2 composite
+    over label) at the 5/35/65/95th pct, no counts shown; `exp.viz.per_sample_compute` (PASTIS S8+S4 q50 = Fig 16's
+    run) -> `figures/paper/26_MiSTR-per-sample-compute.pdf`
   - [ ] table: GMACs per sample mean + p5-p95 per config
 - [ ] (d) train more MiSTR OlmoEarth-Base, at higher spatial resolution (e.g. S4season->S2month). This is not only to show the speed of MiSTR at higher resolution, but also to see if MiSTR can match SOTA performance on PASTIS. For this it is okay to start with fewer warmup epochs (say 10 instead of 50) to save computation.
   - LAUNCHED 2026-11-18 on H100 (`main_result.sh` GRES=gpu:h100:1, log `logs/launch_base_h100_2026-11-18.log`), seed 0:
     MiSTR S8+S4 / S6+S3 / S4+S2 x q 1/8, 1/4, batch 16, warm-up 10 ep (`woracle10`; 6 chains); q50 reruns of
     S12+S6 / S10+S5 (OOM'd on L40S; batch 32, warm-up 50, resume); fixed S6Tmon + S4Tsea (batch 16), S6Tsea (32)
+  - 2026-11-19: H100 queue ~570 deep (2 GPUs in 2.5 h) -> moved S8+S4, S6+S3, fixed S6Tmon/S4Tsea/S6Tsea to L40S (same run
+    names); S4+S2 + S10+S5 q50 resume (65 GB peak) stay on H100. S12+S6 q50 done: 58.9 mIoU @ 162 GMACs
+  - 2026-11-19 09:30 results (test mIoU @ GMACs): S8+S4 q12.5 60.0@160, q25 60.1@219; S6+S3 q12.5 62.3@357;
+    S4+S2 q12.5 63.4@1059; S10+S5 q50 61.3@237; fixed S6Tsea 59.6@234, S4Tsea 61.8@658 (prev best fixed S8Tmon 62.0@399);
+    fixed S6Tmon running. OOM: S6+S3 q25 (L40S, bs16) -> H100 bs16; S4+S2 q25 (H100, bs16, warm-up 755 crops) -> H100 bs8
+  - tile bench of the new runs (clean-division pairs only; user OK 2026-11-19): jobs tpt_basenew_t{64,128,256}
   - caveat: batch 16 + warm-up 10 differ from the other Base points (batch 32, warm-up 50); state it
   - smoke (L40S, bs4): S4+S2 q25 stage 2 peak 12.5 GB (~3 GB/sample) -> batch 32 would not fit 80 GB
+  - 2026-11-19 12:25: fixed S6Tmon 64.2 @ 1011 GMACs = best Base model (beats S4+S2 q12.5 63.4 @ 1059)
+  - user idea: finer space needs more time -> S6+S3 with TWO seasons (anchor: attention + most disagreeing;
+    `select.extra_steps=1 select.extra_pick=disagree`), q 1/8 + 1/4, H100 bs16 warm-up 10 (mxb2s_*)
   - SOTA check: our mIoU = 64 px tiles of fold 5; published PASTIS numbers use the official protocol -> match first
 
 ## 4. Internally consistent appendix tables (reviewer point 6)
@@ -79,6 +115,12 @@ some claimed margins. Cause: App. B tables come from the earlier, shorter protoc
   `exp.mistr.selector_tables_configs`, launcher `scripts/slurm/selector_tables.sh`, jobs `sbs1_*`/`sbs2_*`, log
   `logs/launch_selector_tables_2026-11-18.log`. Next: check the 6 method checks vs fig 03, then the tables
   (test + val, mean +- s.e., realized GMACs); captions change (other axis = the method's choice)
+- DONE 2026-11-19: all 87 runs landed (3 kn016 reruns); split-run method check = fig 03 within -0.4..+0.1.
+  Tables generated: `python -m exp.viz.selector_tables_r1` -> figures/paper/{spatial,temporal}-selector.tex
+  (test +- s.e. + GMACs; val dropped 2026-11-19, user). Where: entropy > random = grid by +1.7..+4.2 (val same ranking). When: attention
+  +2.1 at S16+S8, +0.2 at S8+S4 (tie with grid/random). APPLIED to Overleaf 2026-11-19 (user OK, uncommitted):
+  table/{spatial,temporal}-selector.tex (table*, every number +- s.e. incl. GMACs = whole-test cost as fig 03 via
+  with_test_cost/mistr_cost; captions explain GMACs spread = adaptive selection) + App. B prose (X_suppl).
 - [ ] Audit every other appendix table / figure for its protocol and seeds; rerun or caption it:
       fig 10 temporal ablation (legacy, half epochs: caption says so), fig 20 flexible time budget, one-way tables
       (Tables 3-5), selection samples, throughput; TerraMind / Tessera = own models (state)
@@ -141,6 +183,22 @@ which is the case where MiSTR's GEOID gain was largest.
     -> data/DailyWildfireCAN-S12-pilot on scratch): S2 L2A 8 dates (2 pre-fire + spread over the burn, SCL clear share),
     10 m bands at 10 m + 20 m bands/SCL at 20 m, S1 RTC same orbit up to 8 passes, burn-day map (90 m) per pixel
   - storage: 2026-11-18 deleted non-PASTIS Tessera caches (biomassters/planteur/yieldsat, ~1.47 TB, user OK); PASTIS Tessera caches (933 GB) kept
+  - GO/NO-GO RESULT 2026-11-18 (test easy / medium / hard AUC-PR, seed 0): p8 lr3e-4 .147/.125/.086 (62 GMACs) >
+    p16 lr3e-4 .110/.098/.052 (8.7) ~ p16 lr1e-3 .104/.091/.054 > p8 lr1e-3 .086/.050/.033; p4 lr1e-3 never learned
+    (val .006 after 12 ep; chain cancelled late, ~4.9 GPU-h). Finer patch helps (+.03-.04), lr 3e-4 > 1e-3, but every
+    ViT < dilation heuristic (.178/.166) << U-TAE .352/.306/.259 -> fix the head before comparing further
+  - S1/S2 pilot first try died on kn038 (h5py HDF5 symbol error); resubmitted 7770688
+  - S1/S2 PILOT DONE 2026-11-19 (20 tile-years, 0 failed, 28 min; exp.viz.dwc_s12_pilot, fig
+    figures/dailywildfirecan/E_s12_pilot_alignment.png): S2 median 7 dates (3-8; small fires only 9-14 candidates),
+    clear share mostly > .8; S1 median 3 passes, 0 on 8/20 tiles (S1A only after 2021); all burn falls between the
+    kept dates, spread over a median ~3 intervals (> 2% each). dNBR follows the CFSDS outline; label timing: dNBR
+    separates burned-by-date vs burns-later at AUC .89 median (.94 excluding +-2 d) -> labels detectable + timed.
+    Size 2.38 GB / 20 (0.74 MB per km2 crop) -> full 3,770 tile-years ~0.45-0.55 TB; ~3 h with 32 shards.
+    Fix before full fetch: skip picks with clear < .3 (a 0.07-clear swath-edge date got picked)
+  - FULL S1/S2 FETCH LAUNCHED 2026-11-19 10:10 (user: keep cloudy dates, cap 32): scripts/slurm/wildfire_s12_fetch.sh,
+    48 shards x 5 links (wf_s12_*), eval splits first, every S2 date <= 50% no data (cap 32 evenly spaced), S1 same
+    orbit (cap 32) -> /project/6101782/timz/DailyWildfireCAN-S12 (data/DailyWildfireCAN-S12). Projected ~1.2 TB
+    (worst tile 1.58 GB / 8 min). aip-gpleiss 3,420 / 5,000 GiB before -> watch the quota
 - [ ] Go / no-go: the static S2 and the 90 m grid weaken both MiSTR arguments (temporal + spatial). Before building,
       run a fixed-resolution check on the 3-day protocol: is fixed S4 (or S8) better than S16 at all? If not, there
       is no headroom for mixed resolution and the item should be dropped
@@ -171,3 +229,23 @@ Reviewers will ask how MiSTR compares to the standard SITS models, not only to O
       axes, or an appendix table (score, GMACs, params) per dataset
 - [ ] Expect U-TAE to be strong and cheap on PASTIS (1.1 M params); the message is the accuracy-compute position,
       not a win on every dataset. DECIDED: appendix table/figure only, not fig 03
+
+## 7. Main text <-> appendix consistency (standing, user 2026-11-19)
+After EVERY appendix edit, and once more before the appendix deadline:
+- [ ] Every main-text (sec/0-7) \ref/\cref to an appendix section / figure / table points at content that says what the
+      main-text sentence claims
+- [ ] Every number the main text quotes from the appendix matches the appendix (and the appendix's own source table)
+- [ ] Main text is FROZEN (user 2026-11-19): fix mismatches on the APPENDIX side so the main-text sentence holds; propose first
+- 2026-11-19 check (after App. G attention fig/table + App. B 3-seed tables): all 14 main-text appendix refs resolve,
+  quoted numbers match (1.3-4.6x = tab:matched-compute bold 2.2/2.4/1.3/4.6; flood ~7x / 70 vs 68 / 53 vs 50 / 5.5x
+  tokens = App. H; 3 seeds; protocol). 4 wording mismatches (main-text fixes REJECTED: main text frozen). APPLIED 2026-11-19 on the appendix side: (1) App. B summary sentence
+  (improves on both baselines everywhere, 1.7-4.2 / 0.2-2.1 mIoU), (2) App. D opener (lead over baselines in latency, over
+  fixed grows with backbone), (3) tab:token-counts + S4Tmon row (4x S8Tmon) and "over 10,000 tokens" sentence. (4)
+  apx:separate: test-number argument NOT added (must not sound test-chosen); instead the principle sentence ("does not need
+  all of its available resolution everywhere ... starts coarse ... adds monthly only where needed") ADDED after the temporal
+  paragraph 2026-11-19 (user OK), so 4_results:39 holds.
+  Test-compiled clean. Original list:
+  3_method:56 "consistently improves" (when at S8+S4 ties grid/random), 4_results:99 throughput "confirms these
+  savings" (Tiny PASTIS on the seasonal latency curve), 1_intro:15 "easily 10K+" (only S2Tsea > 10K in the cited
+  table), 4_results:39 apx:separate "motivates seasonal context / monthly detail" (App. A says both help + diminishing
+  returns, never argues the split)
