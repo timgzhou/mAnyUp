@@ -207,12 +207,35 @@ def main():
             d = pd.read_csv(f)
             d = d[d.batch == a.batch]
             done |= set(zip(d.run, d.tile) if a.tiles else zip(d.run, [0] * len(d)))
+        if a.tiles:         # (tiles: a run done at any batch -- the OOM fallback may halve it)
+            for f in Path("results").glob(f"*/{csv}"):
+                d = pd.read_csv(f)
+                done |= set(zip(d.run, d.tile))
     for t in a.tiles or [0]:
         for r in runs:
             if (r, t) in done:
                 continue
             try:
-                row = bench(r, a.batch, a.batches, a.reps, a.profile, t)
+                bs, row = a.batch, None
+                while row is None:
+                    try:
+                        row = bench(r, bs, a.batches, a.reps, a.profile, t)
+                    except torch.OutOfMemoryError:
+                        # (tiles: dense-attention baselines at 256 px; same samples, halved batch,
+                        # the batch used is in the row; still OOM at batch 1 -> an "oom" row)
+                        if not t:
+                            raise
+                        torch.cuda.empty_cache()
+                        if bs == 1:
+                            task = next(k for k in sorted(TASKS, key=len, reverse=True)
+                                        if r.split("_", 1)[1].startswith(k + "_"))
+                            row = {"run": r, "task": task, "batch": 1, "tile": t, "oom": True,
+                                   "gpu": torch.cuda.get_device_name()}
+                            break
+                        torch.cuda.empty_cache()
+                        torch.cuda.reset_peak_memory_stats()
+                        bs //= 2
+                        print(f"OOM {r} tile {t}: batch -> {bs}", flush=True)
             except Exception as e:          # (one bad run does not end the sweep)
                 print(f"FAILED {r} tile {t}: {type(e).__name__}: {e}", flush=True)
                 torch.cuda.empty_cache()
