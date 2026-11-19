@@ -8,13 +8,14 @@
 # page cache holds its 83 GB train split.
 #   [KIND=fixed|terramind (TM_ARGS="--tasks pastis ...", SKIP=<regex of names>)] [TASKS=...] [SEEDS="0"] [SLOTS=12] [PAIRS="16c8 8c4"] [QS="0.25"] [FAMS="sea mon"]
 #   [PATCHES="16"] [TASK_MAP="pastis=pastis_clean"] [PREFIX=mxfin] [OVERRIDE="train.warmup=random"]
-#   [HOURS_SCALE="pastis=0.8 planteur=0.3 biomassters=0.85 yieldsat_raw=0.35"] [DRY=1]
+#   [GRES=gpu:h100:1 (default: run.sh's L40S)] [MEM=<all jobs' mem>]
+#   [HOURS_SCALE="pastis=0.8 planteur=0.3 biomassters=0.85 yieldsat_raw=0.35"] [AFTER=<job id>] [DRY=1]
 #   bash scripts/slurm/main_result.sh
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source env_setup/env_olmo.sh >/dev/null 2>&1
 export EMAIL=
-EXC=kn159,kn153,kn117,kn104,kn101,kn001,kn161,kn112,kn140,kn088,kn010,kn029,kn131   # kn131: no libmpi, torch import fails (7556082)
+EXC=kn007,kn018,kn159,kn153,kn117,kn104,kn101,kn001,kn161,kn112,kn140,kn088,kn010,kn029,kn131   # kn007, kn018: GPU power-brake throttle 2026-11-16 (3.5x slow); kn131: no libmpi, torch import fails (7556082)
 SLOTS=${SLOTS:-12}
 # PLANTEUR: 128G so the page cache holds its ~83 GB train split after epoch 1 (store reads 2x
 # faster warm: 165 -> 80 ms per 32 tiles, job 7545340, 2026-11-12). YieldSAT too: at 64G its
@@ -22,7 +23,7 @@ SLOTS=${SLOTS:-12}
 sub() {   # sub <job name> <dependency or ""> <mem or ""> <args...> -> prints the job id
   local name=$1 dep=$2 mem=$3; shift 3
   local cmd=(sbatch --parsable -J "$name" --time=3:00:00 --cpus-per-task=8 --exclude=$EXC
-             ${mem:+--mem=$mem}
+             ${mem:+--mem=$mem} ${GRES:+--gres=$GRES}
              ${dep:+--dependency=$dep} scripts/slurm/run.sh exp.mistr.train "$@")
   if [ -n "${DRY:-}" ]; then echo "${cmd[*]}" >&2; echo "DRY$RANDOM"; else "${cmd[@]}"; fi
 }
@@ -32,7 +33,8 @@ while read -r JOB L CFG NAME DONE; do
   [ "$DONE" = 1 ] && { echo "have $JOB" >&2; continue; }
   dep=""
   [ ${#lasts[@]} -ge "$SLOTS" ] && dep="afterany:${lasts[$(( ${#lasts[@]} - SLOTS ))]}"
-  prev=""; mem=""
+  [ -n "${AFTER:-}" ] && dep="${dep:+$dep,}afterok:$AFTER"   # AFTER=<job id>: e.g. its init checkpoint
+  prev=""; mem="${MEM:-}"
   [[ "$NAME" == *_planteur_* || "$NAME" == *_yieldsat_raw_* ]] && mem=128G
   for i in $(seq 1 "$L"); do
     d=${prev:+afterany:$prev}   # link i > 1 waits on link i - 1; link 1 on the throttle dep

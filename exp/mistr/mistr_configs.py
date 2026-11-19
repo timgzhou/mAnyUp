@@ -18,6 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from exp.viz.datasets_tradeoff import PAIRS, QS
+from exp.viz.spacetime_tradeoff import PAIR
 import pandas as pd
 
 from exp.mistr.train import flat
@@ -81,7 +82,8 @@ def main():
     ap.add_argument("--out", default="checkpoints/configs/final")
     ap.add_argument("--prefix", default="mxfin")
     ap.add_argument("--hours_scale", nargs="*", default=[], help="task=factor (the speed-up)")
-    ap.add_argument("--pairs", nargs="*", default=[], help="e.g. 16c8 8c4")
+    ap.add_argument("--pairs", nargs="*", default=[],
+                    help="e.g. 16c8 8c4; any key of PAIR (4c4p2 too), not only the plotted PAIRS")
     ap.add_argument("--qs", nargs="*", type=float, default=[])
     ap.add_argument("--task_map", nargs="*", default=[], help="task=other_task")
     ap.add_argument("--override", nargs="*", default=[],
@@ -93,7 +95,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     names = sorted(p.name for p in Path("checkpoints").glob("mixres_*.pt"))
     for t in a.tasks:
-        for ps, geo in PAIRS:
+        for ps, geo in (PAIR if a.pairs else PAIRS):
             if a.pairs and f"{ps}{geo}" not in a.pairs:
                 continue
             for q in QS:

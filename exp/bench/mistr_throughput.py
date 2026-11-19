@@ -11,6 +11,8 @@ run, with a per-stage breakdown (each stage timed with CUDA events after a synch
     python -m exp.bench.mistr_throughput --batch 32 --batches 20 <run> [<run> ...]
       [--runs <file of run names>] [--skip_done]   (resumable: runs already in the csv skipped)
       [--profile]   also print torch.profiler's top CUDA / CPU ops of one timed pass
+      [--tiles 64 128 256]   latency at larger tiles: k x k test samples mosaicked into one
+                    (trained weights; threshold refit on mosaicked val) -> throughput_tile.csv
     -> results/<task>/throughput.csv (one row per run)
 """
 from exp.common import olmo_bootstrap  # noqa: F401
@@ -83,10 +85,32 @@ def load_run(name):
     return ck, cfg, task, model
 
 
+def tile(b: Batch, k: int) -> Batch:
+    """k x k consecutive samples -> one (k * tile)-px sample (--tile: latency at larger tiles
+    with the trained weights; months / seasons / timestamps of each group's first sample)."""
+    if k == 1:
+        return b
+    B = b.target.shape[0] // (k * k) * (k * k)
+
+    def grid(v, h, w):      # (B, ...) with spatial dims h, w -> (B / k^2, ...) k x k mosaic
+        v = v[:B].reshape(B // (k * k), k, k, *v.shape[1:])
+        rows = [torch.cat(list(v[:, i].unbind(1)), w) for i in range(k)]
+        return torch.cat(rows, h)
+
+    def first(v):
+        return v[:B:k * k]
+    from manyup.encoders.olmoearth import _map
+    m = lambda smp: _map(smp, lambda key, v: first(v) if key == "timestamps" else grid(v, 1, 2))  # noqa: E731
+    t = b.target
+    return Batch(m(b.ms), m(b.ss), first(b.season), first(b.present),
+                 grid(t, t.dim() - 2, t.dim() - 1), first(b.frac), None)
+
+
 @torch.no_grad()
-def bench(name, bs, n_batches, reps, profile=False):
+def bench(name, bs, n_batches, reps, profile=False, tile_px=0):
     ck, cfg, task, model = load_run(name)
-    dl_val = gpu_loader(task, "val", bs, 8, False)
+    k = max(1, tile_px // 64) if tile_px else 1
+    dl_val = gpu_loader(task, "val", bs * k * k, 8, False)
     b0 = next(iter(dl_val))
     sel = build_selector_for(task, cfg, model, (b0.ms, b0.ss))
     model.load_state_dict(ck["model"])
@@ -94,14 +118,25 @@ def bench(name, bs, n_batches, reps, profile=False):
     for m in sel.modules():
         m.eval()
     set_attn(model, cfg.model.attention)
-    val_threshold(model, sel, dl_val)
+    # (tiled: the threshold refit on tiled val, so each run keeps its budget q at that tile size)
+    val_threshold(model, sel, [tile(b, k) for b in dl_val if b.target.shape[0] >= k * k]
+                              if k > 1 else dl_val)     # (a last batch under k^2 samples: none)
     batches = []
-    for i, b in enumerate(gpu_loader(task, "test", bs, 8, False)):
+    for i, b in enumerate(gpu_loader(task, "test", bs * k * k, 8, False)):
         if i >= n_batches:
             break
-        if b.target.shape[0] == bs:
-            batches.append(on_gpu(b))
+        if b.target.shape[0] == bs * k * k:
+            batches.append(on_gpu(tile(b, k)))
     n = sum(b.target.shape[0] for b in batches)
+    torch.cuda.empty_cache()
+    torch.cuda.reset_peak_memory_stats()
+    held = torch.cuda.memory_allocated()     # weights + the cached test batches
+    gm = {}
+    if tile_px:             # the GMACs at this tile size, traced on the timed batches
+        from exp.mistr.train import measure_compute
+        c = measure_compute(model, sel, batches, 2)
+        gm = {"tile": tile_px, "gmacs": c["gmacs"], "gmacs_attention": c["gmacs_attention"],
+              "backbone": cfg.model.backbone}
 
     def run():
         crops = 0
@@ -138,8 +173,9 @@ def bench(name, bs, n_batches, reps, profile=False):
     row = {"run": name, "task": cfg.task, "batch": bs, "samples": n, "samples_s": round(n / best, 1),
            "ms_per_batch": round(1000 * best / len(batches), 2),
            "crops_per_sample": round(crops / n, 1), "peak_mem_gb": round(mem, 2),
+           "peak_mem_run_gb": round(mem - held / 2**30, 2),     # above the weights + data held
            **{f"ms_{k}": round(1000 * v / len(batches), 2) for k, v in st.items()},
-           "gpu": torch.cuda.get_device_name(), "fast": __import__("manyup.mistr").mistr.FAST}
+           "gpu": torch.cuda.get_device_name(), "fast": __import__("manyup.mistr").mistr.FAST, **gm}
     del model, sel, batches
     torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats()
@@ -156,28 +192,35 @@ def main():
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--profile", action="store_true")
     ap.add_argument("--no_save", action="store_true")
+    ap.add_argument("--tiles", nargs="*", type=int, default=[],
+                    help="tile sizes (64 128 256): k x k test samples mosaicked, --batch tiled "
+                         "samples per batch -> results/<task>/throughput_tile.csv (+ GMACs)")
     a = ap.parse_args()
     instrument()
     runs = list(a.runs) + ([r for r in Path(a.runs_file).read_text().split() if r]
                            if a.runs_file else [])
+    csv = "throughput_tile.csv" if a.tiles else "throughput.csv"
     done = set()
     if a.skip_done:
         import pandas as pd
-        for f in Path("results").glob("*/throughput.csv"):
+        for f in Path("results").glob(f"*/{csv}"):
             d = pd.read_csv(f)
-            done |= set(d[d.batch == a.batch].run)
-    for r in runs:
-        if r in done:
-            continue
-        try:
-            row = bench(r, a.batch, a.batches, a.reps, a.profile)
-        except Exception as e:          # (one bad run does not end the sweep)
-            print(f"FAILED {r}: {type(e).__name__}: {e}", flush=True)
-            torch.cuda.empty_cache()
-            continue
-        print(" | ".join(f"{k} {v}" for k, v in row.items()), flush=True)
-        if not a.no_save:
-            _append(Path(f"results/{row['task']}/throughput.csv"), row)
+            d = d[d.batch == a.batch]
+            done |= set(zip(d.run, d.tile) if a.tiles else zip(d.run, [0] * len(d)))
+    for t in a.tiles or [0]:
+        for r in runs:
+            if (r, t) in done:
+                continue
+            try:
+                row = bench(r, a.batch, a.batches, a.reps, a.profile, t)
+            except Exception as e:          # (one bad run does not end the sweep)
+                print(f"FAILED {r} tile {t}: {type(e).__name__}: {e}", flush=True)
+                torch.cuda.empty_cache()
+                torch.cuda.reset_peak_memory_stats()
+                continue
+            print(" | ".join(f"{k} {v}" for k, v in row.items()), flush=True)
+            if not a.no_save:
+                _append(Path(f"results/{row['task']}/{csv}"), row)
 
 
 if __name__ == "__main__":
