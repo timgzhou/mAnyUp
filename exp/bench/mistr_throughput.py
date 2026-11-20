@@ -207,13 +207,24 @@ def main():
             d = pd.read_csv(f)
             d = d[d.batch == a.batch]
             done |= set(zip(d.run, d.tile) if a.tiles else zip(d.run, [0] * len(d)))
-        if a.tiles:         # (tiles: a run done at any batch -- the OOM fallback may halve it)
+        if a.tiles:         # (tiles: keyed on the REQUESTED batch -- the OOM fallback may halve
+            # it; and skip batches at or above one that already ran out of memory there)
+            done, oom_at = set(), {}
             for f in Path("results").glob(f"*/{csv}"):
                 d = pd.read_csv(f)
-                done |= set(zip(d.run, d.tile))
+                req = d.batch_req.fillna(d.batch) if "batch_req" in d else d.batch
+                done |= set(zip(d.run, d.tile, req.astype(int)))
+                o = d.oom.fillna(False).astype(bool) if "oom" in d else d.batch < 0
+                for r_, t_, b_, bq, oo in zip(d.run, d.tile, d.batch, req, o):
+                    lim = 1 if oo else (2 * b_ if b_ < bq else None)
+                    if lim:
+                        oom_at[r_, t_] = min(oom_at.get((r_, t_), 10**9), int(lim))
     for t in a.tiles or [0]:
         for r in runs:
-            if (r, t) in done:
+            if (r, t, a.batch) in done or (r, t) in done:
+                continue
+            if t and a.batch >= oom_at.get((r, t), 10**9) and a.skip_done:
+                print(f"skip {r} tile {t} batch {a.batch}: OOM at {oom_at[r, t]} before", flush=True)
                 continue
             try:
                 bs, row = a.batch, None
@@ -241,6 +252,8 @@ def main():
                 torch.cuda.empty_cache()
                 torch.cuda.reset_peak_memory_stats()
                 continue
+            if t:
+                row["batch_req"] = a.batch
             print(" | ".join(f"{k} {v}" for k, v in row.items()), flush=True)
             if not a.no_save:
                 _append(Path(f"results/{row['task']}/{csv}"), row)

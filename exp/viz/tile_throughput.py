@@ -5,8 +5,9 @@
 
 PASTIS. Latency from exp.bench.mistr_throughput --tiles (results/pastis/throughput_tile.csv:
 L40S, trained weights, k x k test samples mosaicked into one 64k-px tile, the selection
-threshold refit on mosaicked val so each run keeps its budget; batch 32 / 8 / 2 at 64 / 128 /
-256 px = equal pixels per batch, halved on OOM). The y value is the configuration's test metric
+threshold refit on mosaicked val so each run keeps its budget), each run at its FASTEST batch as
+Fig 21: 32-256 at 64 px, 8-64 at 128 px, 2-16 at 256 px (halved on OOM). Fixed models slower
+than twice the slowest MiSTR point of a panel are left out (Fig 21's rule). The y value is the configuration's test metric
 (64-px evaluation, mean over its seeds), the same in every column: only the cost moves.
 MiSTR at 128 / 256 px: resolution pairs whose patch sizes divide 64 only (S16+S8, S8+S4, S4+S2;
 the padded split-window pairs assume 64-px tiles). Baselines: Fig 21's set (best-val lr,
@@ -65,11 +66,15 @@ def points(backbone: str, tile: int) -> pd.DataFrame:
     t = pd.read_csv(f"results/{TASK}/throughput_tile.csv")
     t = t[t.tile == tile]
     oom = t[t.get("oom", pd.Series(False, index=t.index)).fillna(False).astype(bool)]
-    t = t[~t.index.isin(oom.index)].groupby("run").samples_s.max()
+    t = t[~t.index.isin(oom.index)].groupby("run").samples_s.max()     # each run at its best batch
+    oom = oom[~oom.run.isin(t.index)]          # lost: out of memory at every batch tried
     ms = (1000 / t).groupby(cfg(t.index.to_series())).mean()
     g = d.groupby("cfg").agg(metric=("test_primary", "mean"), kind=("kind", "first"),
                              time=("model.coarse_time", "first"))
     g = g.assign(ms=g.index.map(ms)).dropna(subset=["ms"])
+    # as Fig 21: fixed models slower than twice the slowest MiSTR point are left out
+    top = 2 * g[g.kind == "mistr"].ms.max()
+    g = g[(g.kind != "fixed") | (g.ms <= top)]
     lost = sorted(set(cfg(oom.run)) & set(d.cfg))
     return g, lost
 
