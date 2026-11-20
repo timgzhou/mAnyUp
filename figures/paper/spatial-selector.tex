@@ -1,0 +1,25 @@
+\begin{table*}[t]
+\centering
+\caption{\textbf{Where to re-encode.} PASTIS mIoU and compute at equal \hrtok{} budget: $n$ windows per sample (on average for entropy, which uses one global threshold), each re-encoded at the months of the season picked by decoder attention. Only \emph{where} differs. Every entry: mean $\pm$ standard error over three seeds. GMACs, too, differ between seeds: selection is adaptive, so each trained checkpoint re-encodes a different number of tokens on the same test set (entropy: how many windows pass the global threshold; all MiSTR rows: how many months the picked season holds). The fixed model's cost is the same for every seed.}
+\label{tab:selector}
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{3}{c}{$S_{16}T_\mathrm{sea}$ + $S_8T_\mathrm{mon}$} & \multicolumn{3}{c}{$S_8T_\mathrm{sea}$ + $S_4T_\mathrm{mon}$} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-7}
+$n$ & 8 & 16 & 32 & 32 & 64 & 128 \\
+\midrule
+\multicolumn{7}{l}{\emph{test mIoU}} \\
+no \hrtok{} & 43.3\,{\footnotesize$\pm$0.2} & 43.3\,{\footnotesize$\pm$0.2} & 43.3\,{\footnotesize$\pm$0.2} & 53.0\,{\footnotesize$\pm$0.1} & 53.0\,{\footnotesize$\pm$0.1} & 53.0\,{\footnotesize$\pm$0.1} \\
+random & 44.7\,{\footnotesize$\pm$0.2} & 45.3\,{\footnotesize$\pm$0.1} & 47.5\,{\footnotesize$\pm$0.2} & 53.4\,{\footnotesize$\pm$0.2} & 53.7\,{\footnotesize$\pm$0.2} & 54.6\,{\footnotesize$\pm$0.1} \\
+grid & 44.6\,{\footnotesize$\pm$0.1} & 45.5\,{\footnotesize$\pm$0.2} & 47.5\,{\footnotesize$\pm$0.1} & 53.6\,{\footnotesize$\pm$0.2} & 53.9\,{\footnotesize$\pm$0.2} & 54.7\,{\footnotesize$\pm$0.2} \\
+entropy & \textbf{47.4}\,{\footnotesize$\pm$0.2} & \textbf{49.7}\,{\footnotesize$\pm$0.0} & \textbf{51.6}\,{\footnotesize$\pm$0.2} & \textbf{55.4}\,{\footnotesize$\pm$0.5} & \textbf{56.1}\,{\footnotesize$\pm$0.1} & \textbf{57.2}\,{\footnotesize$\pm$0.2} \\
+\midrule
+\multicolumn{7}{l}{\emph{GMACs per SITS (test)}} \\
+no \hrtok{} & 1.73\,{\footnotesize$\pm$0.00} & 1.73\,{\footnotesize$\pm$0.00} & 1.73\,{\footnotesize$\pm$0.00} & 10.37\,{\footnotesize$\pm$0.00} & 10.37\,{\footnotesize$\pm$0.00} & 10.37\,{\footnotesize$\pm$0.00} \\
+random & 2.48\,{\footnotesize$\pm$0.00} & 3.26\,{\footnotesize$\pm$0.00} & 5.07\,{\footnotesize$\pm$0.00} & 14.97\,{\footnotesize$\pm$0.02} & 20.82\,{\footnotesize$\pm$0.06} & 36.72\,{\footnotesize$\pm$0.10} \\
+grid & 2.48\,{\footnotesize$\pm$0.00} & 3.26\,{\footnotesize$\pm$0.00} & 5.07\,{\footnotesize$\pm$0.00} & 14.97\,{\footnotesize$\pm$0.02} & 20.82\,{\footnotesize$\pm$0.06} & 36.75\,{\footnotesize$\pm$0.08} \\
+entropy & 2.63\,{\footnotesize$\pm$0.06} & 3.45\,{\footnotesize$\pm$0.07} & 5.27\,{\footnotesize$\pm$0.08} & 16.05\,{\footnotesize$\pm$0.26} & 22.20\,{\footnotesize$\pm$0.12} & 38.46\,{\footnotesize$\pm$0.38} \\
+\bottomrule
+\end{tabular}
+\end{table*}

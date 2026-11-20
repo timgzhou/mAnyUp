@@ -1,0 +1,14 @@
+[grd_pair_alhist16] epoch 1/6 loss 0.5925 109s
+[grd_pair_alhist16] epoch 2/6 loss 0.4383 215s
+[grd_pair_alhist16] epoch 3/6 loss 0.3807 318s
+[grd_pair_alhist16] epoch 4/6 loss 0.3538 422s
+[grd_pair_alhist16] epoch 5/6 loss 0.3389 533s
+[grd_pair_alhist16] epoch 6/6 loss 0.3220 645s
+{"name": "grd_pair_alhist16", "pos": "preev", "ctx": 15, "comp": 0, "ref": "mean", "seed": 1, "val": 0.5361, "val_chips": 2852, "val_npre": 14.95, "test": 0.5518, "test_chips": 2997, "test_npre": 16.53}
+[grd_pair_alhist8] epoch 1/6 loss 0.6208 66s
+[grd_pair_alhist8] epoch 2/6 loss 0.4637 131s
+[grd_pair_alhist8] epoch 3/6 loss 0.3855 198s
+[grd_pair_alhist8] epoch 4/6 loss 0.3632 259s
+[grd_pair_alhist8] epoch 5/6 loss 0.3443 324s
+[grd_pair_alhist8] epoch 6/6 loss 0.3310 389s
+{"name": "grd_pair_alhist8", "pos": "preev", "ctx": 7, "comp": 0, "ref": "mean", "seed": 1, "val": 0.5162, "val_chips": 2852, "val_npre": 8.98, "test": 0.5318, "test_chips": 2997, "test_npre": 9.0}

@@ -1,0 +1,28 @@
+[grd_pair] epoch 1/6 loss 0.6174 9s
+[grd_pair] epoch 2/6 loss 0.4718 28s
+[grd_pair] epoch 3/6 loss 0.4206 44s
+[grd_pair] epoch 4/6 loss 0.3940 62s
+[grd_pair] epoch 5/6 loss 0.3749 78s
+[grd_pair] epoch 6/6 loss 0.3720 96s
+{"name": "grd_pair", "pos": "preev", "ctx": -1, "comp": 0, "ref": "prev", "seed": 1, "val": 0.5183, "val_chips": 2852, "val_npre": 1.0, "test": 0.5445, "test_chips": 2997, "test_npre": 1.0}
+[grd_pair_hist8] epoch 1/6 loss 0.6376 18s
+[grd_pair_hist8] epoch 2/6 loss 0.4590 49s
+[grd_pair_hist8] epoch 3/6 loss 0.3887 78s
+[grd_pair_hist8] epoch 4/6 loss 0.3685 108s
+[grd_pair_hist8] epoch 5/6 loss 0.3489 136s
+[grd_pair_hist8] epoch 6/6 loss 0.3322 163s
+{"name": "grd_pair_hist8", "pos": "preev", "ctx": 7, "comp": 0, "ref": "mean", "seed": 1, "val": 0.5227, "val_chips": 2852, "val_npre": 8.98, "test": 0.5363, "test_chips": 2997, "test_npre": 9.0}
+[grd_post_hist8] epoch 1/6 loss 0.6172 20s
+[grd_post_hist8] epoch 2/6 loss 0.4518 48s
+[grd_post_hist8] epoch 3/6 loss 0.3954 78s
+[grd_post_hist8] epoch 4/6 loss 0.3652 103s
+[grd_post_hist8] epoch 5/6 loss 0.3489 126s
+[grd_post_hist8] epoch 6/6 loss 0.3351 150s
+{"name": "grd_post_hist8", "pos": "preev", "ctx": 7, "comp": 0, "ref": "mean", "seed": 1, "val": 0.5228, "val_chips": 2852, "val_npre": 7.98, "test": 0.5398, "test_chips": 2997, "test_npre": 8.0}
+[grd_pair_hist16] epoch 1/6 loss 0.5930 39s
+[grd_pair_hist16] epoch 2/6 loss 0.4402 92s
+[grd_pair_hist16] epoch 3/6 loss 0.3756 143s
+[grd_pair_hist16] epoch 4/6 loss 0.3537 189s
+[grd_pair_hist16] epoch 5/6 loss 0.3362 241s
+[grd_pair_hist16] epoch 6/6 loss 0.3231 301s
+{"name": "grd_pair_hist16", "pos": "preev", "ctx": 15, "comp": 0, "ref": "mean", "seed": 1, "val": 0.5359, "val_chips": 2852, "val_npre": 14.95, "test": 0.5544, "test_chips": 2997, "test_npre": 16.53}

@@ -33,7 +33,45 @@ from manyup.mistr import load_legacy  # noqa: E402
 from manyup.mistr.baselines import build_model, build_selector_for  # noqa: E402
 from manyup.mistr.config import ENCODER_ATTN, RunConfig, apply_overrides, load  # noqa: E402
 from manyup.mistr.data_cpu import loader  # noqa: E402
-from manyup.mistr.selection import CoarsePass, WindowSelector, build_warmup  # noqa: E402
+from manyup.mistr.selection import (CoarsePass, WindowSelector, build_selector,  # noqa: E402
+                                    build_warmup)
+
+
+SUB = 1     # model tiles per 64 px sample (model.tile_px 32: 4); GMACs / crops stay per sample
+
+
+class SplitTiles:
+    """A loader whose 64 px Batches are split into k x k independent tiles (model.tile_px)."""
+
+    def __init__(self, dl, k: int):
+        self.dl, self.k = dl, k
+        self.dataset = dl.dataset
+
+    def __len__(self):
+        return len(self.dl)
+
+    def _sample(self, s):
+        from einops import rearrange
+        k, out = self.k, {}
+        for n, v in s._asdict().items():
+            if v is None:
+                out[n] = None
+            elif v.dim() >= 3 and v.shape[1] == v.shape[2] and v.shape[1] % k == 0 and n != "timestamps":
+                out[n] = rearrange(v, "b (i h) (j w) ... -> (b i j) h w ...", i=k, j=k)
+            else:
+                out[n] = v.repeat_interleave(k * k, 0)
+        return type(s)(**out)
+
+    def __iter__(self):
+        from einops import rearrange
+        k = self.k
+        for b in self.dl:
+            if b.dates is not None:
+                raise ValueError("model.tile_px < 64: batches with dates not supported")
+            yield type(b)(self._sample(b.ms), self._sample(b.ss),
+                          *(v.repeat_interleave(k * k, 0) for v in (b.season, b.present)),
+                          rearrange(b.target, "b (i h) (j w) ... -> (b i j) h w ...", i=k, j=k),
+                          b.frac.repeat_interleave(k * k, 0))
 
 
 def n_crops(plan) -> int:
@@ -67,7 +105,7 @@ def evaluate(model, selector, task, dl, limit=0):
             break
         logits, _, nc = step(model, selector, batch)
         meter.update(logits, batch.target.cuda())
-        crops, n = crops + nc, n + batch.target.shape[0]
+        crops, n = crops + nc, n + batch.target.shape[0] / SUB
     return meter.compute(), crops / max(n, 1)
 
 
@@ -119,7 +157,7 @@ def measure_compute(model, selector, dl, batches: int) -> dict:
             if i >= batches:
                 break
             crops += step(model, selector, batch)[2]
-            n_samples += batch.target.shape[0]
+            n_samples += batch.target.shape[0] / SUB     # (per 64 px sample)
     n_blocks = len(model.mix.encoder.blocks)
     return {"gmacs": round(count.total / n_samples / 1e9, 3),
             "gmacs_attention": round(count.attn / n_samples / 1e9, 3),
@@ -154,15 +192,20 @@ def set_attn(model, attention: str):
     model.cfg = replace(model.cfg, attention=attention)
 
 
-def warmup_selector(cfg: RunConfig):
+def warmup_selector(cfg: RunConfig, model=None):
     """The warm-up's selector: train.warmup_windows windows of the window lattice per sample,
-    by the label oracle (train.warmup oracle) or at random, every present month."""
+    by the label oracle (train.warmup oracle) or at random, every present month; or (select) the
+    run's own selector with where = label oracle (its budget, its "when")."""
+    if cfg.train.warmup == "select":
+        return build_selector(replace(cfg.select, where="oracle"), cfg.model.window_px, model)
     return build_warmup(cfg.train.warmup, cfg.model.window_px, cfg.train.warmup_windows)
 
 
 def run(cfg: RunConfig) -> dict:
     task = TASKS[cfg.task]
     cfg.check(task.kind)
+    from manyup.mistr import selection as _sel      # the task's label-loss clipping (oracle)
+    _sel.LABEL_HI = getattr(task, "label_hi", None)
     tc = cfg.train
     name = cfg.name()
     smoke = "_smoke" if tc.limit_batches else ""
@@ -171,12 +214,18 @@ def run(cfg: RunConfig) -> dict:
         print(f"{state_path} says this run is finished; nothing to do")
         return {}
     torch.manual_seed(tc.seed)
+    global SUB
+    from manyup.mistr.windows import set_tile
+    set_tile(cfg.model.tile_px)
+    SUB = (64 // cfg.model.tile_px) ** 2
     model = build_model(task, cfg).cuda()
     if tc.init_from:
         unused = load_legacy(model, tc.init_from)
         print(f"warm start from {tc.init_from} (unused keys: {len(unused)})")
         if not cfg.model.type_embedding:    # a checkpoint trained with it: dropped here
             model.mix.hr_type.data.zero_()
+        if hasattr(model, "after_warm_start"):  # (new modules initialized from the warm weights)
+            model.after_warm_start()
     bs = tc.batch_size or task.batch_size[16]
     if tc.gpu_data:
         from manyup.mistr.data import gpu_loader
@@ -185,6 +234,8 @@ def run(cfg: RunConfig) -> dict:
     else:
         dl = {s: loader(task, s, bs, tc.num_workers, s == "train")
               for s in ("train", "val", "test")}
+    if SUB > 1:
+        dl = {s: SplitTiles(d, 64 // cfg.model.tile_px) for s, d in dl.items()}
     b0 = next(iter(dl["val"]))
     example = (b0.ms, b0.ss)
     selector = build_selector_for(task, cfg, model, example)
@@ -197,7 +248,7 @@ def run(cfg: RunConfig) -> dict:
         if tc.epochs and not len(nets):
             raise ValueError("train.freeze_model with epochs > 0: the selector has nothing to train")
     S1 = tc.warmup_epochs if tc.warmup != "none" else 0     # warm-up: epochs [0, S1)
-    oracle = warmup_selector(cfg) if S1 else None
+    oracle = warmup_selector(cfg, model) if S1 else None
     stage_attn = lambda e: tc.warmup_attention if e < S1 else cfg.model.attention  # noqa: E731
 
     def make_opt(warm: bool):
@@ -348,7 +399,8 @@ def run(cfg: RunConfig) -> dict:
             raise ValueError("train.eval_percentages: MiSTR runs only")
         q0 = selector.cfg
         for b in tc.eval_percentages.split(","):
-            qs, tx = (float(v) for v in b.split(":"))
+            qv, tv = b.split(":")       # "q:0.5" = this run's own percentage, extra_steps 0.5
+            qs, tx = (q0.percentage if qv == "q" else float(qv)), float(tv)
             selector.cfg = replace(q0, percentage=qs, extra_steps=tx)
             thr = "val" if val_threshold(model, selector, dl["val"], tc.limit_batches) else ""
             t, tcr = evaluate(model, selector, task, dl["test"], tc.limit_batches)

@@ -42,14 +42,18 @@ MUTED, GRID, LINE = "#52514e", "#e8e7e3", "#c9c8c2"
 
 
 def space_rows(task):
-    """-> DataFrame (P, x GMACs, y, hollow): round 1 fixed seasonal runs (seeds averaged, cost on test) +
-    S2, which round 1 does not have: the legacy one-seed run (half the epochs; cost traced on val batches,
-    results/<task>/inject_flops.csv), drawn hollow on a dashed segment."""
-    f = [(p, x, y, False) for fam, p, x, y in r1.fixed(task, r1.rows(task)) if fam == "sea"]
+    """-> DataFrame (P, x GMACs, y, ys = s.e. over seeds, n, hollow): round 1 fixed seasonal runs (Fig 03's
+    fixed runs, seeds averaged, cost on test) + S2, which round 1 does not have: the legacy one-seed run
+    (half the epochs; cost traced on val batches, results/<task>/inject_flops.csv), drawn hollow on a
+    dashed segment. (+- s.e. bars since 2026-11-20, as in the time figure.)"""
+    d = r1.rows(task)
+    g = d[d.run.str.startswith("fixed_") & (d["model.coarse_time"] == "season")]
+    f = [dict(P=int(p), x=r.gmacs.mean(), y=r.test_primary.mean(), ys=r.test_primary.sem(), n=len(r),
+              hollow=False) for p, r in g.groupby("model.coarse_patch")]
     pt = legacy_point(task, "lrps2")
     if pt:
-        f.append((2, *pt, True))
-    return pd.DataFrame(f, columns=["P", "x", "y", "hollow"]).sort_values("x")
+        f.append(dict(P=2, x=pt[0], y=pt[1], ys=float("nan"), n=1, hollow=True))
+    return pd.DataFrame(f, columns=["P", "x", "y", "ys", "n", "hollow"]).sort_values("x")
 
 
 def legacy_point(task, tag):

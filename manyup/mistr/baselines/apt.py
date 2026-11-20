@@ -88,8 +88,11 @@ class AptSelector:
         keep = cfg.baseline.keep            # (1, 0: every patch coarse, fine)
         self.score = SCORERS[cfg.baseline.scorer]
         taus = c["tau"] if cfg.baseline.scorer == "entropy" else c[f"tau_{cfg.baseline.scorer}"]
+        # (a quantile of 0: more than `keep` of the patches are flat, e.g. YieldSAT's zeros off
+        # the field; floored so flat patches stay coarse instead of all splitting. Every
+        # PASTIS / BioMassters tau is above the floor.)
         self.tau = (float("inf") if keep >= 1 else float("-inf") if keep <= 0
-                    else taus[key][f"{keep:g}"])
+                    else max(taus[key][f"{keep:g}"], 1e-6))
         self.frame_lo = model.lo
 
     def modules(self) -> list:

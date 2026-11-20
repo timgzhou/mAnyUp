@@ -618,7 +618,9 @@ class EventTrack(EventSeq):
     causal = True
     ref_n = REF_N                # reference = mean of passes s < min(t, ref_n); 1 = the first pass; 0 = none
 
-    def forward(self, s, days, valid, post, sel="joint", q=0.25):
+    def forward(self, s, days, valid, post, sel="joint", q=0.25, target=None):
+        """sel oracle (training warm-up only): windows ranked by the coarse pass's cross-entropy against target
+        (B, T-1, H, W; -1 ignored), as the label-oracle warm-up of the other datasets."""
         s = s._replace(**{k: v.cuda(non_blocking=True) for k, v in s._asdict().items() if v is not None})
         days, valid, post = days.cuda(), valid.cuda(), post.cuda()
         if s.sentinel1_mask is None:                                          # FAST_PREP batch: raw dB
@@ -679,6 +681,12 @@ class EventTrack(EventSeq):
                 if sel == "post":
                     u = u.masked_fill((torch.arange(1, T, device=dev)[None] != post[:, None])[:, :, None, None],
                                       float("-inf"))
+            elif sel == "oracle":
+                assert target is not None, "oracle selection needs the training target"
+                ok = (target >= 0).float()
+                ce = -torch.log(Pr.gather(2, target.clamp(min=0)[:, :, None]).squeeze(2).clamp(min=1e-6)) * ok
+                u = (F.avg_pool2d(ce.flatten(0, 1)[:, None], cp)[:, 0]
+                     / F.avg_pool2d(ok.flatten(0, 1)[:, None], cp)[:, 0].clamp(min=1e-6)).view(B, T - 1, W, W)
             else:
                 u = torch.rand(B, T - 1, W, W, device=dev)
             u = u.masked_fill(~okp[:, :, None, None], float("-inf"))
@@ -904,6 +912,8 @@ def train(kw):
     q, crop, lr_ps = float(kw.get("q", 0)), int(kw.get("crop", 32)), int(kw.get("lr_ps", 64))
     ep, seed, bs, T = int(kw.get("epochs", 20)), int(kw.get("seed", 0)), int(kw.get("bs", 8)), int(kw.get("T", 8))
     init, cw, tsel = kw.get("init", ""), float(kw.get("coarse_w", 1)), kw.get("train_sel", "joint")
+    warmup = int(kw.get("warmup", 0))            # first `warmup` epochs select by the label oracle (sel oracle),
+                                                 # then tsel; val picks the best epoch AFTER the warm-up only
     sels = kw.get("sels", "joint,wet,spatial,random,post").split(",")
     on, off = float(kw.get("on", ON)), float(kw.get("off", OFF))
     torch.manual_seed(seed)
@@ -998,8 +1008,8 @@ def train(kw):
         ls, nb = 0.0, 0
         for s, d, v, post, y, _, _, last in dl:
             qb = q_set[np.random.randint(len(q_set))] if q_set else q     # q_set: a budget drawn per batch
-            out, m, _ = net(s, d, v, post, tsel, qb)
             yt = batch_targets(last, y, post, v, tr)
+            out, m, _ = net(s, d, v, post, "oracle" if e < warmup else tsel, qb, target=yt)
             loss = cw * F.cross_entropy(m.flatten(0, 1).float(), yt.flatten(0, 1), weight=w, ignore_index=-1)
             if out is not m:
                 loss = loss + F.cross_entropy(out.flatten(0, 1).float(), yt.flatten(0, 1), weight=w,
@@ -1010,14 +1020,14 @@ def train(kw):
             opt.step()
             ls, nb = ls + loss.item(), nb + 1
         msg = ""
-        if ev_every and ((e + 1) % ev_every == 0 or e + 1 == ep):
+        if ev_every and e + 1 > warmup and ((e + 1) % ev_every == 0 or e + 1 == ep):   # no val in the warm-up
             r = evaluate(net, va, [tsel], q)
             r = r[tsel if q > 0 else "none"]
             # 3 classes: val mIoU on the labelled date (the monthly val has no flood target off it, track = 0);
             # 2 classes (pseudo-label runs): flood IoU + tracking IoU
             score = r["miou"] if three else r["iou"] + r["track"]
             curve.append([e + 1, r["iou"], r["track"]])
-            if score > best[0]:
+            if score > best[0] and e + 1 > warmup:
                 best = (score, e + 1, {k: v.detach().clone() for k, v in net.state_dict().items()})
             msg = f" val post {r['iou']:.4f} miou {r['miou']:.4f} track {r['track']:.4f}"
         print(f"[{kw.get('name')}] epoch {e + 1}/{ep} loss {ls / max(nb, 1):.4f}{msg} {time.time() - t0:.0f}s",
@@ -1055,7 +1065,7 @@ def train(kw):
                "stride": LongTrack.stride if long else 1, "ks_eval": ks_eval,
                "long_root": LongTrack.root if long else None,
                "min_hist": LongTrack.min_hist if long else None, "gap_days": LongTrack.gap_days if long else None,
-               "mix_frac": kw.get("mix_frac"), "causal": net.causal, "q_unit": net.q_unit, "train_sel": tsel, "on": on, "off": off, "init": init,
+               "mix_frac": kw.get("mix_frac"), "causal": net.causal, "q_unit": net.q_unit, "train_sel": tsel, "warmup": warmup, "on": on, "off": off, "init": init,
                "best_epoch": best[1], "curve": curve}
         for split, ds in (("val", va), ("test", te), ("test_monthly", te_m)):
             if ds is not None:

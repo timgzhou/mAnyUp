@@ -1,0 +1,25 @@
+== pastis (mistr_pastis_S8Tsea+S4Tmon_q50_woracle50_ep100_seed0_9a7509fd) min_rho 0.3 max_white 0.1: 1984 tiles scanned, 72 qualify
+1 40125@r64c64 gain +0.106 better/worse 470/58 rho 0.86 picked 0.52 saved 0.47 labelled 0.95 picks per season [0, 35, 99, 0]
+2 40059@r0c0 gain +0.092 better/worse 291/63 rho 0.77 picked 0.46 saved 0.77 labelled 0.61 picks per season [0, 52, 67, 0]
+3 40304@r0c0 gain +0.088 better/worse 373/69 rho 0.90 picked 0.48 saved 0.65 labelled 0.84 picks per season [0, 32, 92, 0]
+4 40236@r0c0 gain +0.086 better/worse 425/82 rho 0.90 picked 0.43 saved 0.76 labelled 0.98 picks per season [0, 45, 65, 0]
+5 30730@r64c0 gain +0.081 better/worse 341/11 rho 0.56 picked 0.38 saved 0.46 labelled 1.00 picks per season [0, 57, 39, 0]
+6 40039@r64c0 gain +0.079 better/worse 349/36 rho 0.87 picked 0.42 saved 0.61 labelled 0.96 picks per season [0, 30, 78, 0]
+== planteur (mistr_planteur_S8Tsea+S4Tmon_q50_woracle50_ep100_seed0_d1a766f7) min_rho 0.3 max_white 0.1: 1772 tiles scanned, 47 qualify
+1 2726@r0c64 gain +0.043 better/worse 177/0 rho 1.00 picked 0.29 saved 0.62 labelled 1.00 picks per season [53, 5, 15, 0]
+2 1033@r0c64 gain +0.024 better/worse 106/9 rho 0.99 picked 0.31 saved 0.42 labelled 1.00 picks per season [32, 7, 8, 32]
+3 1096@r64c64 gain +0.021 better/worse 127/43 rho 0.92 picked 0.58 saved 0.24 labelled 1.00 picks per season [55, 14, 15, 64]
+4 856@r64c64 gain +0.020 better/worse 120/37 rho 0.96 picked 0.55 saved 0.24 labelled 1.00 picks per season [71, 34, 21, 16]
+5 806@r64c0 gain +0.020 better/worse 119/38 rho 0.94 picked 0.52 saved 0.21 labelled 1.00 picks per season [42, 12, 34, 44]
+6 1013@r64c64 gain +0.018 better/worse 93/21 rho 1.00 picked 0.34 saved 0.35 labelled 1.00 picks per season [31, 0, 3, 54]
+== biomassters (mistr_biomassters_S8Tsea+S4Tmon_q50_woracle10_ep20_seed0_3107fc40) min_rho 0.3 max_white 0.1: 4000 tiles scanned, 71 qualify
+1 b77eef19@r192c192 gain +0.204 better/worse 918/252 rho 0.71 picked 0.54 saved 0.52 labelled 1.00 picks per season [16, 69, 4, 50]
+2 e7d705ff@r64c0 gain +0.193 better/worse 1165/383 rho 0.91 picked 0.56 saved 0.41 labelled 1.00 picks per season [0, 0, 101, 43]
+3 84b1f1b5@r192c64 gain +0.187 better/worse 918/368 rho 0.90 picked 0.52 saved 0.38 labelled 1.00 picks per season [0, 22, 15, 97]
+4 cc3da4e9@r64c64 gain +0.170 better/worse 953/437 rho 0.87 picked 0.54 saved 0.45 labelled 1.00 picks per season [3, 12, 82, 41]
+5 78f43df4@r64c128 gain +0.168 better/worse 824/322 rho 0.77 picked 0.57 saved 0.24 labelled 1.00 picks per season [0, 11, 106, 30]
+6 445e5868@r64c128 gain +0.161 better/worse 447/175 rho 0.77 picked 0.26 saved 0.52 labelled 1.00 picks per season [12, 0, 43, 12]
+== yieldsat_raw (mistr_yieldsat_raw_S8Tsea+S4Tmon_q50_woracle50_ep100_seed0_acff4ce6) min_rho 0.0 max_white 0.5: 1081 tiles scanned, 3 qualify
+1 Argentina_DUP1_farm52_field698_soybean_2022@r38c-18 gain +0.061 better/worse 57/7 rho 0.47 picked 0.50 saved 0.63 labelled 0.45 picks per season [0, 0, 0, 19, 72, 36, 0, 0]
+2 Argentina_DUP1_farm55_field745_soybean_2023@r119c-26 gain +0.012 better/worse 45/3 rho 0.30 picked 0.44 saved 0.39 labelled 0.54 picks per season [0, 0, 0, 0, 30, 82, 0, 0]
+3 Brazil_DUP2_farm6_field361_soybean_2021@r-5c46 gain +0.002 better/worse 30/14 rho 0.03 picked 0.20 saved 0.53 labelled 0.86 picks per season [0, 0, 0, 0, 40, 11, 1, 0]

@@ -49,7 +49,7 @@ def draw(ds, i, path):
         b, c = divmod(t, BLOCK)
         r0 = 3 * b
         a0 = ax[r0, c]
-        a0.set_title("labelled date" if t == k else f"{int(round(rday[t])):+d} d", fontsize=8, pad=2,
+        a0.set_title("labeled\nevent date" if t == k else f"{int(round(rday[t])):+d} d", fontsize=8, pad=2,
                      color=RED if t == k else INK, fontweight="bold" if t == k else "normal")
         a0.imshow(raw[t, 0], cmap="gray", vmin=-25, vmax=0)
         ax[r0 + 1, c].imshow(x[t, 0], cmap="gray", vmin=-25, vmax=0)
@@ -78,9 +78,9 @@ def draw(ds, i, path):
             ax[3 * b + r, 0].text(-0.06, 0.5, n, fontsize=8, ha="right", va="center", transform=ax[3 * b + r, 0].transAxes)
     handles = [Patch(fc="#f7f7f5", ec="#9a9994", lw=0.5, label="dry"),
                Patch(fc="#5cc8b8", label="permanent water"), Patch(fc="#2a78d6", label="flood"),
-               Patch(fc=IGN, label="ignored (unlabelled)" if LongTrack.near_days == 0 else
+               Patch(fc=IGN, label="ignored (unlabeled)" if LongTrack.near_days == 0 else
                      "ignored (unlabelled; flood px within 30 d of the event)"),
-               Patch(fc="none", ec=MIX, lw=0.9, ls=(0, (3, 1.5)), label="CutMix paste from the labelled date")]
+               Patch(fc="none", ec=MIX, lw=0.9, ls=(0, (3, 1.5)), label="CutMix paste from the labeled event date")]
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False, fontsize=8, handlelength=1.3,
                handletextpad=0.4, bbox_to_anchor=(0.55, -0.025), columnspacing=0.9)
     fig.subplots_adjust(left=0.1, right=0.995, top=0.985, bottom=0.04)

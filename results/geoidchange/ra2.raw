@@ -1,0 +1,98 @@
+epoch 1/6 loss 1.2948 9s
+epoch 2/6 loss 0.7375 25s
+epoch 3/6 loss 0.6542 55s
+epoch 4/6 loss 0.6186 82s
+epoch 5/6 loss 0.5960 110s
+epoch 6/6 loss 0.5723 137s
+{"name": "mbw_entropy_s0", "head": "water", "seed": 0, "sel": "entropy", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5521, "val_lr": 0.546, "test": 0.5362, "test_lr": 0.5267, "crops": 32.0}
+epoch 1/6 loss 1.2948 8s
+epoch 2/6 loss 0.7375 21s
+epoch 3/6 loss 0.6618 48s
+epoch 4/6 loss 0.6255 74s
+epoch 5/6 loss 0.6023 101s
+epoch 6/6 loss 0.5791 127s
+{"name": "mbw_random_s0", "head": "water", "seed": 0, "sel": "random", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5476, "val_lr": 0.5463, "test": 0.5351, "test_lr": 0.5327, "crops": 32.0}
+epoch 1/6 loss 1.2948 9s
+epoch 2/6 loss 0.7375 21s
+epoch 3/6 loss 0.6581 48s
+epoch 4/6 loss 0.6219 75s
+epoch 5/6 loss 0.5985 101s
+epoch 6/6 loss 0.5763 127s
+{"name": "mbw_var_s0", "head": "water", "seed": 0, "sel": "var", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5477, "val_lr": 0.5459, "test": 0.5318, "test_lr": 0.5268, "crops": 32.0}
+epoch 1/6 loss 1.2948 8s
+epoch 2/6 loss 0.7375 21s
+epoch 3/6 loss 0.6541 46s
+epoch 4/6 loss 0.6183 72s
+epoch 5/6 loss 0.5955 97s
+epoch 6/6 loss 0.5717 123s
+{"name": "mbw_wunc_s0", "head": "water", "seed": 0, "sel": "wunc", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.551, "val_lr": 0.5463, "test": 0.5351, "test_lr": 0.525, "crops": 32.0}
+epoch 1/6 loss 1.2948 7s
+epoch 2/6 loss 0.7375 19s
+epoch 3/6 loss 0.6608 45s
+epoch 4/6 loss 0.6242 71s
+epoch 5/6 loss 0.6002 98s
+epoch 6/6 loss 0.5777 125s
+{"name": "mbw_featdiff_s0", "head": "water", "seed": 0, "sel": "featdiff", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5462, "val_lr": 0.5454, "test": 0.53, "test_lr": 0.5281, "crops": 32.0}
+epoch 1/6 loss 1.2948 7s
+epoch 2/6 loss 0.7375 20s
+epoch 3/6 loss 0.6601 46s
+epoch 4/6 loss 0.6241 72s
+epoch 5/6 loss 0.5998 98s
+epoch 6/6 loss 0.5769 123s
+{"name": "mbw_dbdrop_s0", "head": "water", "seed": 0, "sel": "dbdrop", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5497, "val_lr": 0.5475, "test": 0.5317, "test_lr": 0.5253, "crops": 32.0}
+epoch 1/6 loss 1.2948 8s
+epoch 2/6 loss 0.7375 21s
+epoch 3/6 loss 0.5688 48s
+epoch 4/6 loss 0.5086 73s
+epoch 5/6 loss 0.4836 99s
+epoch 6/6 loss 0.4612 125s
+{"name": "mbw_oracle_s0", "head": "water", "seed": 0, "sel": "oracle", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.6471, "val_lr": 0.5352, "test": 0.6508, "test_lr": 0.527, "crops": 32.0}
+epoch 1/6 loss 1.2969 7s
+epoch 2/6 loss 0.7396 21s
+epoch 3/6 loss 0.6539 47s
+epoch 4/6 loss 0.6207 72s
+epoch 5/6 loss 0.5985 98s
+epoch 6/6 loss 0.5769 123s
+{"name": "mbw_entropy_s1", "head": "water", "seed": 1, "sel": "entropy", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5398, "val_lr": 0.5328, "test": 0.5403, "test_lr": 0.5287, "crops": 32.0}
+epoch 1/6 loss 1.2969 7s
+epoch 2/6 loss 0.7396 21s
+epoch 3/6 loss 0.6610 47s
+epoch 4/6 loss 0.6285 73s
+epoch 5/6 loss 0.6037 99s
+epoch 6/6 loss 0.5821 125s
+{"name": "mbw_random_s1", "head": "water", "seed": 1, "sel": "random", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5324, "val_lr": 0.5318, "test": 0.5436, "test_lr": 0.5414, "crops": 32.0}
+epoch 1/6 loss 1.2969 7s
+epoch 2/6 loss 0.7396 21s
+epoch 3/6 loss 0.6573 47s
+epoch 4/6 loss 0.6245 73s
+epoch 5/6 loss 0.6020 99s
+epoch 6/6 loss 0.5797 125s
+{"name": "mbw_var_s1", "head": "water", "seed": 1, "sel": "var", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.533, "val_lr": 0.5303, "test": 0.5391, "test_lr": 0.5341, "crops": 32.0}
+epoch 1/6 loss 1.2969 7s
+epoch 2/6 loss 0.7396 20s
+epoch 3/6 loss 0.6535 47s
+epoch 4/6 loss 0.6203 73s
+epoch 5/6 loss 0.5986 99s
+epoch 6/6 loss 0.5766 124s
+{"name": "mbw_wunc_s1", "head": "water", "seed": 1, "sel": "wunc", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5346, "val_lr": 0.5299, "test": 0.5403, "test_lr": 0.528, "crops": 32.0}
+epoch 1/6 loss 1.2969 7s
+epoch 2/6 loss 0.7396 20s
+epoch 3/6 loss 0.6592 46s
+epoch 4/6 loss 0.6267 72s
+epoch 5/6 loss 0.6031 99s
+epoch 6/6 loss 0.5807 125s
+{"name": "mbw_featdiff_s1", "head": "water", "seed": 1, "sel": "featdiff", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5326, "val_lr": 0.5315, "test": 0.5396, "test_lr": 0.5357, "crops": 32.0}
+epoch 1/6 loss 1.2969 7s
+epoch 2/6 loss 0.7396 21s
+epoch 3/6 loss 0.6597 46s
+epoch 4/6 loss 0.6263 71s
+epoch 5/6 loss 0.6020 97s
+epoch 6/6 loss 0.5806 122s
+{"name": "mbw_dbdrop_s1", "head": "water", "seed": 1, "sel": "dbdrop", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5358, "val_lr": 0.5325, "test": 0.5388, "test_lr": 0.5327, "crops": 32.0}
+epoch 1/6 loss 1.2969 7s
+epoch 2/6 loss 0.7396 21s
+epoch 3/6 loss 0.5653 49s
+epoch 4/6 loss 0.5109 76s
+epoch 5/6 loss 0.4849 103s
+epoch 6/6 loss 0.4658 129s
+{"name": "mbw_oracle_s1", "head": "water", "seed": 1, "sel": "oracle", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.6359, "val_lr": 0.5289, "test": 0.6489, "test_lr": 0.5246, "crops": 32.0}

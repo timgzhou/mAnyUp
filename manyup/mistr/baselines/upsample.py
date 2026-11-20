@@ -19,6 +19,11 @@ own output as probabilities (regression: values), area-pooled to the token grid,
 pass guided by the sample's mean RGB over its used steps. Logs of the result are the logits.
 
 Upsample Anything's fit is elementwise arithmetic the MAC tracer does not see: fit_macs.
+
+baseline.out_px o > 1 (features; AnyUp / bilinear): upsampled to a (P/o)^2 grid of o x o px cells,
+not to pixels, and the head writes o x o px per cell (o^2 C outputs), MiSTR's head on a fine token.
+Init (after_warm_start): the fixed model's head map (coarse_patch^2 px per token) area-pooled to
+o x o, the way the decoder shrinks a fine token's map to its footprint.
 """
 import torch
 import torch.nn.functional as F
@@ -63,7 +68,25 @@ class UpsampleModel(BaselineModel):
     def __init__(self, task, cfg, pretrained: bool = True):
         super().__init__(task, cfg, pretrained)
         self.upsampler = build_upsampler(cfg.baseline.upsampler)
-        self.pixel_head = nn.Linear(self.mix.encoder.embedding_size, task.num_outputs)
+        self.out_px = cfg.baseline.out_px
+        self.pixel_head = nn.Linear(self.mix.encoder.embedding_size,
+                                    task.num_outputs * self.out_px ** 2)
+
+    @torch.no_grad()
+    def after_warm_start(self):
+        """out_px > 1: the cell head = the warm fixed head's map pooled to out_px x out_px."""
+        o, p, C = self.out_px, self.head.patch_size, self.task.num_outputs
+        if o == 1:
+            return
+        if p % o:
+            raise ValueError(f"baseline.out_px {o}: the head's {p} px map does not pool to it")
+        lin = self.head.linear
+        D = lin.in_features
+        w = F.avg_pool2d(lin.weight.view(C, p, p, D).permute(0, 3, 1, 2).reshape(C * D, 1, p, p),
+                         p // o).view(C, D, o, o).permute(0, 2, 3, 1).reshape(C * o * o, D)
+        b = F.avg_pool2d(lin.bias.view(C, 1, p, p), p // o).reshape(C * o * o)
+        self.pixel_head.weight.copy_(w)
+        self.pixel_head.bias.copy_(b)
 
     def _inputs(self, ms, ss, season, present):
         ms, ss, season, present = super()._inputs(ms, ss, season, present)
@@ -101,15 +124,20 @@ class UpsampleModel(BaselineModel):
         feats = lr_F[used].permute(0, 3, 1, 2).float().contiguous()              # (N, D, h, w)
         if self.run_cfg.baseline.upsampler == "upa":
             add_macs(fit_macs(len(feats), P, D))
-        up = self.upsampler.upsample_frames(feats, guide, (P, P)).permute(0, 2, 3, 1)
-        a = self.readout._score(up).float()                                      # (N, P, P)
+        o = self.out_px
+        if P % o:
+            raise ValueError(f"baseline.out_px {o}: the {P} px frame is not whole cells")
+        g = P // o
+        up = self.upsampler.upsample_frames(feats, guide, (g, g)).permute(0, 2, 3, 1)
+        a = self.readout._score(up).float()                                      # (N, g, g)
         if self.cfg.months_prior:       # (the legacy fixed models' log-months prior)
             a = a + months[used].log()[:, None, None]
-        full = a.new_full((B, S, P, P), float("-inf"))
+        full = a.new_full((B, S, g, g), float("-inf"))
         full[used] = a
-        z = self.pixel_head(up.float())                                          # (N, P, P, C)
+        z = self.pixel_head(up.float())                                     # (N, g, g, C o o)
         wgt = full.softmax(1)[used]
-        out = z.new_zeros(B, P, P, z.shape[-1])
+        out = z.new_zeros(B, g, g, z.shape[-1])
         out.index_add_(0, used.nonzero()[:, 0], z * wgt[..., None])
-        out = out.permute(0, 3, 1, 2)
+        C = z.shape[-1] // (o * o)                                               # (B, C, P, P)
+        out = out.view(B, g, g, C, o, o).permute(0, 3, 1, 4, 2, 5).reshape(B, C, P, P)
         return out[..., self.lo:P - self.lo, self.lo:P - self.lo]

@@ -8,6 +8,14 @@ LOOKUP_PS = 4       # the selection grid: 64 px tiles as 16 x 16 cells of 4 px
 TILE = 64
 
 
+def set_tile(px: int):
+    """The model's input tile side (model.tile_px): every module reading TILE at call time."""
+    from manyup.mistr import model as _m, selection as _s
+    global TILE
+    TILE = _m.TILE = _s.TILE = px
+    _s.H = px // LOOKUP_PS
+
+
 @dataclass
 class Windows:
     """N crops, each one month (or one raw acquisition) of one sample at `patch` px.

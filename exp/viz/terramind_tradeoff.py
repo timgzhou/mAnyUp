@@ -33,7 +33,7 @@ STAR = 13                   # MiSTR star size before K (the paper figure: smalle
 #                             the fixed curve stays visible)
 NAME = re.compile(r"^(?P<kind>fixed|mistr)_(?P<tk>[a-z_]+?)_S(?P<ps>\d+)T(?P<t>sea|mon)"
                   r"(?:\+S(?P<cp>\d+)T(?P<ct>sea|mon)(?:-w(?P<w>\d+))?_q(?P<q>[\d.]+)_woracle\d+)?"
-                  r"_terramind_tiny_ep\d+_seed0_[0-9a-f]{8}$")
+                  r"_terramind_tiny_ep\d+_seed(?P<seed>\d)_[0-9a-f]{8}$")
 PANELS = [   # task, title, T of every token, metric, lower is better
     ("pastis", "PASTIS, season series", "sea", "mIoU", False),
     # (PASTIS month series dropped from the figure 2026-11-14: it repeats the season panel, and
@@ -45,18 +45,35 @@ PANELS = [   # task, title, T of every token, metric, lower is better
 
 
 def load(task) -> pd.DataFrame:
+    """one row per configuration: means over the seeds that have a test cost (x = GMACs, y =
+    test_primary), + xse / yse (standard error, 0 for one seed) and n (seeds)."""
     d = pd.read_csv(f"results/{task}/mistr.csv", low_memory=False).drop_duplicates("run", keep="last")
     c = pd.read_csv(f"results/{task}/test_cost.csv").drop_duplicates("run", keep="last")
     d = d.merge(c[["run", "gmacs_test"]], on="run", how="left", suffixes=("_row", ""))
     d = pd.concat([d, d.run.str.extract(NAME)], axis=1).dropna(subset=["kind"])
-    d["x"], d["ps"], d["q"] = d.gmacs_test, d.ps.astype(int), d.q.astype(float)
-    return d[d.x.notna()]
+    # whole-test cost: test_cost.csv (measured afterwards, older runs) or the run's own row
+    # (exp.mistr.train measures gmacs_test at the end of training, the seed 1/2 runs)
+    row = d["gmacs_test_row"] if "gmacs_test_row" in d else pd.Series(float("nan"), index=d.index)
+    d = d.assign(x=d.gmacs_test.fillna(row), ps=d.ps.astype(int), q=d.q.astype(float))
+    if task in ("pastis", "planteur"):          # mIoU in 0-100, as the paper (2026-11-16)
+        d["test_primary"] = d.test_primary * 100
+    d = d[d.x.notna()]
+    keys = ["kind", "tk", "ps", "t", "cp", "ct", "w", "q"]
+    g = d.fillna({k: "" for k in ("cp", "ct", "w")}).fillna({"q": -1}).groupby(keys)
+    out = g.agg(x=("x", "mean"), test_primary=("test_primary", "mean"), xse=("x", "sem"),
+                yse=("test_primary", "sem"), n=("x", "size")).reset_index()
+    out[["xse", "yse"]] = out[["xse", "yse"]].fillna(0)
+    out = out.replace({"cp": {"": None}, "ct": {"": None}, "w": {"": None}, "q": {-1: float("nan")}})
+    print(f"{task}: seeds per point {out.n.value_counts().sort_index().to_dict()}")
+    return out
 
 
 def panel(ax, task, title, t, metric, lower):
     d = load(task)
     f = d[(d.kind == "fixed") & (d.t == t)].sort_values("x")
     ls, mk, filled, label = FAM[t]
+    ax.errorbar(f.x, f.test_primary, yerr=f.yse, fmt="none", ecolor=rp.INK, elinewidth=0.6,
+                capsize=1.2, alpha=0.75, zorder=3)      # (+- 1 s.e. over seeds)
     ax.plot(f.x, f.test_primary, ls + mk, color=rp.INK, lw=1.2 * K, ms=7 * K, alpha=0.75,
             mfc=rp.INK if filled else rp.SURFACE, mec=rp.INK, mew=1.4 * K, zorder=3,
             label=label.replace("fixed resolution", "fixed TerraMind"))
@@ -71,6 +88,8 @@ def panel(ax, task, title, t, metric, lower):
     for (ps, cp, w), g in ours.fillna({"w": ""}).groupby(["ps", "cp", "w"]):
         g = g.sort_values("q")
         col = PAIR_COL.get((ps, f"c{w}p{cp}" if w else f"c{cp}"), S4S2_COL)
+        ax.errorbar(g.x, g.test_primary, xerr=g.xse, yerr=g.yse, fmt="none", ecolor=col,
+                    elinewidth=0.6, capsize=1.2, zorder=5)     # (GMACs vary: adaptive selection)
         # (paper: lone stars, as fig 03)
         ax.plot(g.x, g.test_primary, "*" if LABEL_PT else "-*", color=col, lw=2.4 * K,
                 ms=STAR * K, mec=col, mew=0 if LABEL_PT else 1.2 * K,
@@ -173,7 +192,7 @@ def main():
     for ax, spec in zip(axes, PANELS):
         ax.set_facecolor(rp.SURFACE)
         panel(ax, *spec)
-    fig.suptitle("MiSTR on TerraMind-1.0-tiny, space-only selection, 1 seed",
+    fig.suptitle("MiSTR on TerraMind-1.0-tiny, space-only selection, mean +- s.e. over seeds",
                  x=0.01, ha="left", fontweight="bold", fontsize=13)
     fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(OUT, dpi=150, facecolor=rp.SURFACE)

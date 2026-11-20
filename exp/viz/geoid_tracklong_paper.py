@@ -56,7 +56,7 @@ def draw(ds, i, ms, show, compact, q, path):
                            gridspec_kw=dict(wspace=0.04, hspace=0.16 if compact else 0.2), squeeze=False)
     for c, t in enumerate(cols):
         a = ax[0, c]
-        a.set_title("labelled date" if t == k else f"{int(round(rd[t])):+d} d", fontsize=8, pad=3,
+        a.set_title("labeled event date" if t == k else f"{int(round(rd[t])):+d} d", fontsize=8, pad=3,
                     color=RED if t == k else INK, fontweight="bold" if t == k else "normal")
         a.imshow(x[t, 0], cmap="gray", vmin=-25, vmax=0)
         if compact and t == k:                                         # the label, as class outlines
@@ -85,7 +85,7 @@ def draw(ds, i, ms, show, compact, q, path):
                     a.add_patch(Rectangle((xx - .5, yy - .5), cp, cp, fill=False, ec=CROP, lw=0.3))
             if t == k:
                 mi, bi = score[key]
-                a.set_title(f"mIoU {mi:.2f}  flood bIoU {bi:.2f}", fontsize=7, pad=2,
+                a.set_title(f"mIoU {100 * mi:.0f}  flood bIoU {100 * bi:.0f}", fontsize=7, pad=2,
                             fontweight="bold" if (key == best and not compact) else "normal")
     for a in ax.flat:
         a.set_xticks([]), a.set_yticks([])
@@ -94,6 +94,8 @@ def draw(ds, i, ms, show, compact, q, path):
 
     def name(m):
         key, lab, ck, lr, cp, qq = m
+        if key == "mix" and compact:           # fig 06: no token count (user, 2026-11-16)
+            return f"MiSTR\n$S_{{{L}}}$ & $S_{{{C}}}$"
         if key == "mix":
             lab = f"MiSTR $S_{{{L}}}$ & $S_{{{C}}}$"
         return f"{lab}\n{preds[key][2]} tokens"
@@ -129,6 +131,8 @@ def main(argv):
         if extra:
             ms.insert(-1 if int(extra) > ms[-1][3] else len(ms),
                       (f"fix{extra}", f"fixed $S_{{{extra}}}$", f"{prefix}fix{extra}_s{seed}", int(extra), int(extra), 0.0))
+    if kw.get("fixed") == "cont":                  # training-matched fixed models (+8 epochs, appendix 2026-11-19)
+        ms = [(m[0], m[1], m[2].replace(f"_s{seed}", f"_cont_s{seed}"), *m[3:]) if m[5] == 0 else m for m in ms]
     ms = [m for m in ms if os.path.exists(f"{tl.CK}/{m[2]}.pt")]
     show = tuple(int(v) for v in kw.get("show", "-3:4").split(":"))
     rec = kw.get("rec", "EMSR275-1-4_q1")

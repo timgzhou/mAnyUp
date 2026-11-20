@@ -1,0 +1,19 @@
+% App. D (apx:baseline-lr): learning rates of fig 04's trained baselines, picked by validation score.
+% Source: results/{pastis,yieldsat_raw}/mistr.csv baseline rows (exp.viz.baselines_r1.best_lr), 2026-11-20.
+% PASTIS val at S12Tsea, lr 3e-4 / 1e-3 / 3e-3 / 1e-2: APT 53.5 / 54.9 / 57.1 / 51.1, AnyUp 51.1 / 52.3 / 52.5 / 49.7;
+% bilinear head lr 1e-4 / 1e-3 / 1e-2: S16 37.4 / 37.8 / 38.0, S12 45.4 / 45.6 / 45.7, S8 50.7 / 50.9 / 50.9.
+\begin{table}[ht]
+\centering
+\caption{\textbf{Learning rates of the trained baselines} of \cref{fig:baselines}, picked by validation score on PASTIS from $\{3\cdot10^{-4}, 10^{-3}, 3\cdot10^{-3}, 10^{-2}\}$ (APT, AnyUp) or $\{10^{-4}, 10^{-3}, 10^{-2}\}$ (bilinear head under Upsample Anything's features). YieldSAT reuses the APT and AnyUp picks and trains the bilinear head at $10^{-2}$. vid-TLDR is training-free.}
+\label{tab:baseline-lr}
+\footnotesize
+\begin{tabular}{l l c}
+\toprule
+Method & swept at & picked \\
+\midrule
+APT & $S_{12}T_\text{sea}$ & $3\cdot10^{-3}$ \\
+AnyUp & $S_{12}T_\text{sea}$ & $3\cdot10^{-3}$ \\
+bilinear head & $S_{16}$ / $S_{12}$ / $S_8T_\text{sea}$ & $10^{-2}$ / $10^{-2}$ / $10^{-3}$ \\
+\bottomrule
+\end{tabular}
+\end{table}

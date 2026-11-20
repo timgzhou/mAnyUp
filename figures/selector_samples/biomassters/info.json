@@ -1,0 +1,165 @@
+{
+ "run": "mistr_biomassters_S6Tsea+S3Tmon-w6_q25_woracle10_ep20_seed0_850c8f47",
+ "samples": [
+  {
+   "tile": "2b8423cc@r128c128",
+   "file": "00_2b8423cc_r128c128.png",
+   "coarse": 39.7975,
+   "mistr": 40.2776,
+   "windows": 56,
+   "plan_windows": 56,
+   "crops": 168,
+   "labelled": 1.0,
+   "picked_per_season": [
+    4,
+    5,
+    13,
+    34
+   ]
+  },
+  {
+   "tile": "d921af65@r64c64",
+   "file": "01_d921af65_r64c64.png",
+   "coarse": 36.9706,
+   "mistr": 35.3222,
+   "windows": 94,
+   "plan_windows": 94,
+   "crops": 261,
+   "labelled": 1.0,
+   "picked_per_season": [
+    0,
+    21,
+    42,
+    31
+   ]
+  },
+  {
+   "tile": "9188f38a@r64c64",
+   "file": "02_9188f38a_r64c64.png",
+   "coarse": 34.8224,
+   "mistr": 33.7377,
+   "windows": 50,
+   "plan_windows": 50,
+   "crops": 102,
+   "labelled": 1.0,
+   "picked_per_season": [
+    0,
+    48,
+    2,
+    0
+   ]
+  },
+  {
+   "tile": "76345422@r128c64",
+   "file": "03_76345422_r128c64.png",
+   "coarse": 46.3918,
+   "mistr": 45.8549,
+   "windows": 35,
+   "plan_windows": 35,
+   "crops": 105,
+   "labelled": 1.0,
+   "picked_per_season": [
+    35,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "tile": "ce124a07@r0c0",
+   "file": "04_ce124a07_r0c0.png",
+   "coarse": 21.7585,
+   "mistr": 21.5659,
+   "windows": 16,
+   "plan_windows": 16,
+   "crops": 48,
+   "labelled": 1.0,
+   "picked_per_season": [
+    1,
+    0,
+    9,
+    6
+   ]
+  },
+  {
+   "tile": "7ba1c6da@r128c128",
+   "file": "05_7ba1c6da_r128c128.png",
+   "coarse": 11.8442,
+   "mistr": 11.8605,
+   "windows": 8,
+   "plan_windows": 8,
+   "crops": 10,
+   "labelled": 1.0,
+   "picked_per_season": [
+    0,
+    7,
+    1,
+    0
+   ]
+  },
+  {
+   "tile": "3e0ddd7f@r0c192",
+   "file": "06_3e0ddd7f_r0c192.png",
+   "coarse": 4.8892,
+   "mistr": 4.8056,
+   "windows": 1,
+   "plan_windows": 1,
+   "crops": 3,
+   "labelled": 1.0,
+   "picked_per_season": [
+    0,
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "tile": "d99b6b44@r64c64",
+   "file": "07_d99b6b44_r64c64.png",
+   "coarse": 33.4045,
+   "mistr": 30.8155,
+   "windows": 23,
+   "plan_windows": 23,
+   "crops": 69,
+   "labelled": 1.0,
+   "picked_per_season": [
+    0,
+    0,
+    0,
+    23
+   ]
+  },
+  {
+   "tile": "82f2bd08@r128c0",
+   "file": "08_82f2bd08_r128c0.png",
+   "coarse": 26.8304,
+   "mistr": 26.7203,
+   "windows": 13,
+   "plan_windows": 13,
+   "crops": 39,
+   "labelled": 1.0,
+   "picked_per_season": [
+    13,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "tile": "e9aed66f@r192c128",
+   "file": "09_e9aed66f_r192c128.png",
+   "coarse": 28.818,
+   "mistr": 28.8098,
+   "windows": 46,
+   "plan_windows": 46,
+   "crops": 138,
+   "labelled": 1.0,
+   "picked_per_season": [
+    0,
+    0,
+    44,
+    2
+   ]
+  }
+ ]
+}

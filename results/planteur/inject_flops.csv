@@ -15,3 +15,4 @@ job,run,task,model_size,samples_traced,gmacs,gmacs_attention,gmacs_other,tokens_
 6827139,inject_fft_planteur_tiny_none_native_set_lrall_lrps12_lr0.001_ep50,planteur,tiny,8,23.177,13.759,9.418,1728.0,1728,0.0,,
 6827139,inject_fft_planteur_tiny_none_native_set_lrall_lrps10_lr0.001_ep50,planteur,tiny,8,38.309,25.491,12.818,2352.0,2352,0.0,,
 6827139,inject_fft_planteur_tiny_none_native_set_lrall_lrps6_lr0.001_ep50,planteur,tiny,8,187.094,155.441,31.653,5808.0,5808,0.0,,
+7792489,inject_fft_planteur_tiny_none_native_set_lryear_lr0.001_ep50,planteur,tiny,8,0.368,0.019,0.349,64.0,64,0.0,,

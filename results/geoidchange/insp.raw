@@ -1,0 +1,27 @@
+epoch 1/6 loss 1.2948 14s
+epoch 2/6 loss 0.7375 43s
+epoch 3/6 loss 0.6540 115s
+epoch 4/6 loss 0.6181 192s
+epoch 5/6 loss 0.5958 255s
+epoch 6/6 loss 0.5719 324s
+{"name": "insp_entropy", "head": "water", "seed": 0, "sel": "entropy", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5533, "val_lr": 0.5481, "test": 0.5369, "test_lr": 0.5275, "crops": 32.0}
+epoch 1/6 loss 1.2948 9s
+epoch 2/6 loss 0.7375 30s
+epoch 3/6 loss 0.6618 70s
+epoch 4/6 loss 0.6255 108s
+epoch 5/6 loss 0.6022 145s
+epoch 6/6 loss 0.5791 181s
+{"name": "insp_random", "head": "water", "seed": 0, "sel": "random", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5474, "val_lr": 0.5462, "test": 0.5351, "test_lr": 0.5327, "crops": 32.0}
+epoch 1/6 loss 1.2948 10s
+epoch 2/6 loss 0.7375 30s
+epoch 3/6 loss 0.5684 65s
+epoch 4/6 loss 0.5085 106s
+epoch 5/6 loss 0.4835 141s
+epoch 6/6 loss 0.4612 183s
+{"name": "insp_oracle", "head": "water", "seed": 0, "sel": "oracle", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.6438, "val_lr": 0.5359, "test": 0.6535, "test_lr": 0.532, "crops": 32.0}
+{"model": "entropy", "iou": {"random": 0.557, "entropy": 0.5613, "wunc": 0.5607, "var": 0.5585, "dbdrop": 0.5573, "featdiff": 0.5575, "oracle": 0.5709, "gain": 0.5932, "none": 0.5561, "fix_band": 0.7674, "fix_region": 0.7102}, "err_recall": {"random": 0.252, "entropy": 0.495, "wunc": 0.478, "var": 0.42, "dbdrop": 0.347, "featdiff": 0.35, "oracle": 0.74}, "px_fixed_per_chip": {"random": 3.43, "entropy": 15.78, "wunc": 13.6, "var": 12.5, "dbdrop": 6.12, "featdiff": 10.93, "oracle": 42.09, "gain": 92.21, "all": 12.72}, "err_in_boundary_band": 0.548}
+figures/geoidchange/selectors_entropy.png
+{"model": "random", "iou": {"random": 0.5544, "entropy": 0.5603, "wunc": 0.5599, "var": 0.5564, "dbdrop": 0.5551, "featdiff": 0.5552, "oracle": 0.5668, "gain": 0.589, "none": 0.5538, "fix_band": 0.7617, "fix_region": 0.7117}, "err_recall": {"random": 0.248, "entropy": 0.496, "wunc": 0.474, "var": 0.421, "dbdrop": 0.348, "featdiff": 0.356, "oracle": 0.744}, "px_fixed_per_chip": {"random": 5.42, "entropy": 23.07, "wunc": 18.43, "var": 15.4, "dbdrop": 9.03, "featdiff": 13.42, "oracle": 42.02, "gain": 91.51, "all": 26.95}, "err_in_boundary_band": 0.539}
+figures/geoidchange/selectors_random.png
+{"model": "oracle", "iou": {"random": 0.4189, "entropy": 0.5386, "wunc": 0.5318, "var": 0.3804, "dbdrop": 0.3656, "featdiff": 0.3895, "oracle": 0.6535, "gain": 0.6002, "none": 0.5424, "fix_band": 0.7554, "fix_region": 0.7024}, "err_recall": {"random": 0.248, "entropy": 0.477, "wunc": 0.455, "var": 0.421, "dbdrop": 0.348, "featdiff": 0.392, "oracle": 0.746}, "px_fixed_per_chip": {"random": -545.54, "entropy": -327.12, "wunc": -344.82, "var": -285.2, "dbdrop": -358.95, "featdiff": -333.9, "oracle": -138.3, "gain": -48.12, "all": -2179.24}, "err_in_boundary_band": 0.544}
+figures/geoidchange/selectors_oracle.png

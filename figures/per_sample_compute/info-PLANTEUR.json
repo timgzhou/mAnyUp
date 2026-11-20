@@ -1,0 +1,127 @@
+{
+ "run": "mistr_planteur_S8Tsea+S4Tmon_q50_woracle50_ep100_seed0_d1a766f7",
+ "tokens_per_crop": 4.0,
+ "mean_tokens": 1538.3860045146728,
+ "samples": [
+  {
+   "bin": 50,
+   "index": 1198,
+   "tile": "1395@r0c64",
+   "crops": 6,
+   "crops_recomputed": 9,
+   "hr_tokens": 24.0,
+   "labelled": 1.0,
+   "quantile": 0.056
+  },
+  {
+   "bin": 50,
+   "index": 1508,
+   "tile": "2288@r0c0",
+   "crops": 8,
+   "crops_recomputed": 8,
+   "hr_tokens": 32.0,
+   "labelled": 1.0,
+   "quantile": 0.064
+  },
+  {
+   "bin": 50,
+   "index": 1012,
+   "tile": "1315@r0c0",
+   "crops": 24,
+   "crops_recomputed": 21,
+   "hr_tokens": 96.0,
+   "labelled": 1.0,
+   "quantile": 0.086
+  },
+  {
+   "bin": 1000,
+   "index": 59,
+   "tile": "143@r64c64",
+   "crops": 246,
+   "crops_recomputed": 249,
+   "hr_tokens": 984.0,
+   "labelled": 0.957,
+   "quantile": 0.359
+  },
+  {
+   "bin": 1000,
+   "index": 62,
+   "tile": "144@r0c64",
+   "crops": 246,
+   "crops_recomputed": 246,
+   "hr_tokens": 984.0,
+   "labelled": 1.0,
+   "quantile": 0.359
+  },
+  {
+   "bin": 1000,
+   "index": 63,
+   "tile": "144@r64c64",
+   "crops": 252,
+   "crops_recomputed": 252,
+   "hr_tokens": 1008.0,
+   "labelled": 1.0,
+   "quantile": 0.367
+  },
+  {
+   "bin": 2000,
+   "index": 985,
+   "tile": "1308@r64c0",
+   "crops": 495,
+   "crops_recomputed": 489,
+   "hr_tokens": 1980.0,
+   "labelled": 0.996,
+   "quantile": 0.622
+  },
+  {
+   "bin": 2000,
+   "index": 1095,
+   "tile": "1349@r64c64",
+   "crops": 498,
+   "crops_recomputed": 498,
+   "hr_tokens": 1992.0,
+   "labelled": 1.0,
+   "quantile": 0.624
+  },
+  {
+   "bin": 2000,
+   "index": 1599,
+   "tile": "2622@r64c64",
+   "crops": 510,
+   "crops_recomputed": 510,
+   "hr_tokens": 2040.0,
+   "labelled": 1.0,
+   "quantile": 0.638
+  },
+  {
+   "bin": 2900,
+   "index": 775,
+   "tile": "1074@r64c64",
+   "crops": 729,
+   "crops_recomputed": 729,
+   "hr_tokens": 2916.0,
+   "labelled": 1.0,
+   "quantile": 0.88
+  },
+  {
+   "bin": 2900,
+   "index": 863,
+   "tile": "1157@r64c64",
+   "crops": 729,
+   "crops_recomputed": 729,
+   "hr_tokens": 2916.0,
+   "labelled": 1.0,
+   "quantile": 0.88
+  },
+  {
+   "bin": 2900,
+   "index": 905,
+   "tile": "1195@r64c0",
+   "crops": 732,
+   "crops_recomputed": 729,
+   "hr_tokens": 2928.0,
+   "labelled": 0.972,
+   "quantile": 0.884
+  }
+ ]
+}

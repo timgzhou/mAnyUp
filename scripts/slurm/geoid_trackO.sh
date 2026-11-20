@@ -22,6 +22,7 @@
 #   fixeds PS STRIDE SEED 20 ep, every STRIDE-th pass (same span) -> trkO_fix${PS}_st${STRIDE}_s$SEED.pt
 #   cont  PS SEED        +8 crop-free ep  -> trkO_fix${PS}_cont_s$SEED.pt
 #   warm  LR CROP SEED   +8 ep from fix$LR, joint, q .25, scored q .0625/.125/.25 -> trkO_${LR}c${CROP}_s$SEED.pt
+#   oracle LR CROP SEED  28 ep from OlmoEarth: 14 oracle-selection warm-up + 14 joint, budget range -> trkO_${LR}c${CROP}_qr_or_s$SEED.pt
 #   warmr LR CROP SEED   +8 ep from fix$LR, q (share of the whole series) drawn per batch from {.01,.02,.04,.08}, scored .01-.08 -> trkO_${LR}c${CROP}_qr_s$SEED.pt
 #   fast_prep=1: raw dB + int8 labels from the workers, normalize on the GPU (bit-identical, ~2x faster)
 #   resumable links (resume=1, exit 3 at max_min); a link whose checkpoint exists exits 0 at once
@@ -60,5 +61,25 @@ case $1 in
     [ -f "$INIT" ] || { echo "missing $INIT" >&2; exit 1; }
     X=""; [ "$CP" = 16 ] && X="attn=chunk"   # S16 crops at q 8 % of the series: dense crop mask OOMs -> chunked (exact)
     $M seed=$S lr_ps=$LR crop=$CP q=0.04 q_set=0.01,0.02,0.04,0.08 epochs=8 init=$INIT train_sel=joint sels=joint \
+      qs=0.01,0.02,0.03,0.04,0.06,0.08 name=$N save=$CK/${N}_s$S.pt $X ;;
+  more)    # 2026-11-20: 20 + 20 instead of 20 + 8 (MiSTR val still best at its last epoch): continue a finished
+           # warmr / cont run from its .state (epoch counter, optimizer, RNG) to 20 epochs, exactly as a 20-epoch run.
+           #   more SRC_NAME LR CROP SEED  (CROP 0 = fixed cont) -> ${SRC_NAME}20_s$SEED.pt
+    SRC=$2; LR=$3; CP=$4; S=$5; N=${SRC}20
+    [ -f "$CK/${N}_s$S.pt" ] && { echo "done: $N s$S"; exit 0; }
+    [ -f "$CK/${N}_s$S.pt.state" ] || cp "$CK/${SRC}_s$S.pt.state" "$CK/${N}_s$S.pt.state" || exit 1
+    if [ "$CP" = 0 ]; then
+      $M seed=$S lr_ps=$LR q=0 epochs=20 init=$CK/trkO_fix${LR}_s$S.pt name=$N save=$CK/${N}_s$S.pt
+    else
+      X=""; [ "$CP" = 16 ] && X="attn=chunk"
+      $M seed=$S lr_ps=$LR crop=$CP q=0.04 q_set=0.01,0.02,0.04,0.08 epochs=20 init=$CK/trkO_fix${LR}_s$S.pt \
+        train_sel=joint sels=joint qs=0.01,0.02,0.03,0.04,0.06,0.08 name=$N save=$CK/${N}_s$S.pt $X
+    fi ;;
+  oracle)  # 2026-11-20: from OlmoEarth (no fixed init), 14 ep label-oracle selection + 14 ep joint, budget range as warmr
+            # (28 ep = the training-matched fixed models, recipe of the other datasets) -> trkO_${LR}c${CROP}_qr_or_s$SEED.pt
+    LR=$2; CP=$3; S=$4; N=trkO_${LR}c${CP}_qr_or
+    [ -f "$CK/${N}_s$S.pt" ] && { echo "done: $N s$S"; exit 0; }
+    X=""; [ "$CP" = 16 ] && X="attn=chunk"
+    $M seed=$S lr_ps=$LR crop=$CP q=0.04 q_set=0.01,0.02,0.04,0.08 epochs=28 warmup=14 train_sel=joint sels=joint \
       qs=0.01,0.02,0.03,0.04,0.06,0.08 name=$N save=$CK/${N}_s$S.pt $X ;;
 esac

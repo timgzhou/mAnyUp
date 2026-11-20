@@ -9,7 +9,8 @@ From the model's coarse pass (CoarsePass.out0), a WindowSelector picks
             there; alternatives: the step whose own map has the lowest entropy / label loss
             (oracle), a random step, every month; or TWO steps per window: the two most attended
             (attention2), the two whose own maps disagree most (disagree), the most attended and
-            the one disagreeing with it most (anchor)
+            the one disagreeing with it most (anchor); or FOUR (a2d2, 2026-11-20): the two most
+            attended + the two others whose own maps disagree most with the most attended one
     joint   (when jattn / jent / jpair) no space-then-time: every (window, used step) scored at
             once, one global threshold over all of them (share q / used steps per window, so
             ~q x windows crops' worth of steps): log window uncertainty + log attention (jattn),
@@ -47,7 +48,7 @@ H = TILE // LOOKUP_PS       # the 16 x 16 ps4 cell grid the warm-up selector's s
 NEG = float("-inf")
 WHERE = ("uncertainty", "random", "grid", "oracle")
 WHEN = ("attention", "entropy", "oracle", "random", "all", "attention2", "disagree", "anchor",
-        "jattn", "jent", "jpair")
+        "jattn", "jent", "jpair", "grid", "a2d2")
 JOINT = ("jattn", "jent", "jpair")
 
 
@@ -121,6 +122,18 @@ def season_maps(model: MiSTR, lr_F: torch.Tensor) -> torch.Tensor:
     return m[..., lo:lo + TILE, lo:lo + TILE] if lo else m
 
 
+def grid_steps(used: torch.Tensor, G: int) -> torch.Tensor:
+    """when grid: (B, NS, G, G) True at the ((i + j) mod n)-th of a sample's n used coarse steps
+    over window (i, j) (the steps cycle diagonally across the window lattice); none if n = 0."""
+    B, NS = used.shape
+    n = used.sum(1)                                                          # (B,)
+    ij = torch.arange(G, device=used.device)
+    k = (ij[:, None] + ij[None, :])[None] % n.clamp(min=1)[:, None, None]    # (B, G, G)
+    order = used.long().cumsum(1) - 1                                        # rank among used
+    hit = used[:, :, None, None] & (order[:, :, None, None] == k[:, None])
+    return hit & (n > 0)[:, None, None, None]
+
+
 def pixel_entropy(logits: torch.Tensor) -> torch.Tensor:
     p = logits.softmax(1)
     return -(p * p.clamp(min=1e-8).log()).sum(1)                                # (N, 64, 64)
@@ -171,12 +184,18 @@ def input_coverage(ctx: CoarsePass) -> torch.Tensor:
     return has.float()
 
 
+# regression labels above this (in the target's units) carry no label loss (the task's own
+# loss clipping, e.g. biomassters_clip; set by the trainer from Task.label_hi; None: none)
+LABEL_HI: float | None = None
+
+
 def pixel_label_loss(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """(N, C, 64, 64) vs the label -> (N, 64, 64); 0 where unlabelled."""
+    """(N, C, 64, 64) vs the label -> (N, 64, 64); 0 where unlabelled (or above LABEL_HI)."""
     if logits.shape[1] > 1:
         return F.cross_entropy(logits, target.long(), ignore_index=-1, reduction="none")
     y = target[:, 0] if target.ndim == 4 else target           # YieldSAT: (value, field id)
-    return ((logits[:, 0] - y.float()) ** 2).nan_to_num(0.0)
+    se = ((logits[:, 0] - y.float()) ** 2).nan_to_num(0.0)
+    return se if LABEL_HI is None else se * (y <= LABEL_HI)
 
 
 @dataclass
@@ -243,7 +262,8 @@ class WindowSelector:
         self.lo = self.frame_lo(coarse_patch)
         # nested: the windows tile each coarse cell (ps16 / ps8 with 8 / 4 px windows); else
         # each window reads the coarse cell under its centre
-        self.nested = coarse_patch % window_px == 0 and self.frame_lo(window_px) == self.lo
+        self.nested = (coarse_patch % window_px == 0 and self.frame_lo(window_px) == self.lo
+                       and window_px >= LOOKUP_PS)     # (2 px windows: smaller than a cell)
         self.extra = bool(cfg.extra_steps or cfg.extra_steps_choices)
         if self.extra and cfg.when != "attention":
             raise ValueError("select.extra_steps: with when attention only")
@@ -270,6 +290,14 @@ class WindowSelector:
             u = u[:, i][:, :, i]
         return F.avg_pool2d(u[:, None], px)[:, 0]
 
+    def pool_max(self, u, px):
+        """As pool, the max per window."""
+        lo = self.frame_lo(px)
+        if TILE % px:
+            i = (torch.arange(-(-TILE // px) * px, device=u.device) - lo).clamp(0, TILE - 1)
+            u = u[:, i][:, :, i]
+        return F.max_pool2d(u[:, None], px)[:, 0]
+
     def cell_of_window(self, n_windows: int, gh: int, device) -> torch.Tensor:
         """(n_windows,) the coarse cell (0..gh-1) under each window's centre."""
         cp = self.window_px
@@ -291,7 +319,18 @@ class WindowSelector:
         u = self.pool(spatial_uncertainty(ctx), self.window_px)
         if self.cfg.input_mask:
             u = u.masked_fill(self.pool(input_coverage(ctx), self.window_px) < 0.5, NO_INPUT)
+        if self.cfg.min_pred:       # predicted below min_pred everywhere in the window: never picked
+            u = u.masked_fill(self.min_pred_mask(ctx), NO_INPUT)
         return u
+
+    def min_pred_mask(self, ctx) -> torch.Tensor:
+        """(B, G, G) bool: windows whose coarse prediction is below select.min_pred (target units)
+        at every pixel (regression; Task.target_mean / target_std standardize it)."""
+        t = ctx.model.task
+        if t.kind != "regression" or not hasattr(t, "target_std"):
+            raise ValueError(f"select.min_pred: {t.name} has no standardized regression target")
+        lo = (self.cfg.min_pred - t.target_mean) / t.target_std
+        return self.pool_max(ctx.out0.prediction[:, 0].float(), self.window_px) < lo
 
     def threshold_values(self, ctx) -> torch.Tensor:
         """The window uncertainties the global threshold applies to, flat (val refit); the
@@ -299,7 +338,8 @@ class WindowSelector:
         if self.cfg.when in JOINT:
             J = self.joint_scores(ctx, self.window_uncertainty(ctx))
             return J[torch.isfinite(J)]
-        return self.window_uncertainty(ctx).flatten()
+        v = self.window_uncertainty(ctx).flatten()
+        return v[v >= 0] if self.cfg.min_pred else v      # (min_pred: eligible windows only)
 
     def joint_scores(self, ctx, u_s) -> torch.Tensor:
         """when jattn / jent / jpair: (B, NS, G, G) a score per (step, window), -inf at unused
@@ -342,9 +382,11 @@ class WindowSelector:
         return score.masked_fill(unused, NEG), w
 
     def step_ranking(self, ctx, G: int) -> torch.Tensor:
-        """when entropy / oracle / random: (B, NS, G, G) a score per (coarse step, window),
+        """when entropy / oracle / random / grid: (B, NS, G, G) a score per (coarse step, window),
         higher = re-encode that step, -inf at unused steps."""
         used = ctx.used[:, :, None, None]
+        if self.cfg.when == "grid":     # a fixed lattice: the (i + j) mod n-th used step at (i, j)
+            return grid_steps(ctx.used, G).float().masked_fill(~used, NEG)
         if self.cfg.when == "random":
             return torch.rand(ctx.B, ctx.NS, G, G, device=ctx.season.device).masked_fill(~used, NEG)
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
@@ -399,6 +441,12 @@ class WindowSelector:
         if self.cfg.when == "attention2":
             return (ra.argsort(1, descending=True).argsort(1) < 2) & fin
         D = self.step_disagreement(ctx, G)
+        if self.cfg.when == "a2d2":     # top 2 attended + the 2 others disagreeing most with top 1
+            top2 = (ra.argsort(1, descending=True).argsort(1) < 2) & fin
+            row = D.gather(1, top1[:, None, None].expand(-1, 1, NS, -1, -1))[:, 0]
+            row = row.masked_fill(top2, NEG)
+            dis = (row.argsort(1, descending=True).argsort(1) < 2) & torch.isfinite(row)
+            return (top2 | dis) & fin
         if self.cfg.when == "disagree":
             flat = D.flatten(1, 2)                                              # (B, NS NS, G, G)
             v, i = flat.max(1)
@@ -431,13 +479,24 @@ class WindowSelector:
             s = self.pool(pixel_label_loss(ctx.out0.prediction.float(), ctx.target), self.window_px)
         return topk_mask(s[:, None], k)[:, 0]
 
-    def extra_candidates(self, u_s, hs, rank):
-        """The extra steps: the picked windows' second-ranked step, scored by the window's
-        uncertainty -> (candidates (B, NS, G, G), scores, the base pairs, picked windows)."""
+    def extra_candidates(self, u_s, hs, rank, ctx=None):
+        """The extra steps: per picked window the second-ranked step (extra_pick attention) or
+        the step whose own map disagrees most with the top step's (extra_pick disagree, the
+        anchor pick), scored by the window's uncertainty -> (candidates (B, NS, G, G), scores,
+        the base pairs, picked windows)."""
         order = rank.argsort(1, descending=True).argsort(1)
         used = torch.isfinite(rank)
         base = hs[:, None] & (order == 0) & used
-        cand = hs[:, None] & (order == 1) & used
+        if getattr(self.cfg, "extra_pick", "attention") == "disagree":
+            NS, G = rank.shape[1], rank.shape[-1]
+            D = self.step_disagreement(ctx, G)                                  # (B, NS, NS, G, G)
+            top1 = rank.argmax(1)
+            row = D.gather(1, top1[:, None, None].expand(-1, 1, NS, -1, -1))[:, 0]
+            v, j = row.max(1)
+            second = F.one_hot(j, NS).permute(0, 3, 1, 2).bool() & torch.isfinite(v)[:, None]
+            cand = hs[:, None] & second & used
+        else:
+            cand = hs[:, None] & (order == 1) & used
         return cand, u_s[:, None].expand_as(cand), base, float(hs.sum())
 
     def extra_share(self):
@@ -450,7 +509,7 @@ class WindowSelector:
         u_s = self.window_uncertainty(ctx)
         hs = self.picked_windows(ctx, u_s, self.cfg.percentage)
         r, _ = self.attention_ranking(ctx)
-        cand, score, _, unit = self.extra_candidates(u_s, hs, self._up(r.shape[-1], r.device)(r))
+        cand, score, _, unit = self.extra_candidates(u_s, hs, self._up(r.shape[-1], r.device)(r), ctx)
         return score[cand].float(), float(cand.sum()) / max(unit, 1.0)
 
     def __call__(self, ctx: CoarsePass) -> Selection:
@@ -459,7 +518,9 @@ class WindowSelector:
         u_s = self.window_uncertainty(ctx)                                     # (B, G, G)
         G = u_s.shape[-1]
         if training and q.where == "uncertainty" and q.when not in JOINT:
-            self.state.update(u_s)
+            ok = u_s[u_s >= 0] if self.cfg.min_pred else u_s
+            if ok.numel():
+                self.state.update(ok)
         qs = q.percentage
         if training and self.q_set:
             qs = self.q_set[int(torch.randint(len(self.q_set), ()))]
@@ -474,7 +535,7 @@ class WindowSelector:
             gh = r.shape[-1]
             up = self._up(gh, r.device)
             if self.extra:          # (window, step) pairs: the top step + extra by threshold
-                cand, score, base, unit = self.extra_candidates(u_s, hs, up(r))
+                cand, score, base, unit = self.extra_candidates(u_s, hs, up(r), ctx)
                 if training and bool(cand.any()):
                     self.state.update_x(score[cand], float(cand.sum()) / max(unit, 1.0))
                 share = self.extra_share()
@@ -500,7 +561,7 @@ class WindowSelector:
             sg = ctx.season.clamp(min=0)[:, :, None, None].expand(B, T, G, G)
             hr = sel.gather(1, sg) & valid[:, :, None, None]
             self.last = {"steps/window": float(sel.sum()) / max(float(hs.sum()), 1.0)}
-        elif q.when in ("attention2", "disagree", "anchor"):
+        elif q.when in ("attention2", "disagree", "anchor", "a2d2"):
             r, self.attention = self.attention_ranking(ctx)
             two = self.two_steps(ctx, G, self._up(r.shape[-1], r.device), r)
             sg = ctx.season.clamp(min=0)[:, :, None, None].expand(B, T, G, G)
@@ -597,4 +658,5 @@ def build_selector(cfg, window_px: int, model: MiSTR) -> WindowSelector:
 def build_warmup(kind: str, window_px: int, n: int) -> WarmupSelector:
     """The warm-up selector: n windows of a window_px lattice (stride window_px) per sample,
     by the label oracle (kind "oracle") or at random."""
-    return WarmupSelector(WarmupLattice(window_px, window_px), kind, n)
+    # (2 px windows: one per 4 px cell, the lattice's anchor grid)
+    return WarmupSelector(WarmupLattice(window_px, max(window_px, LOOKUP_PS)), kind, n)

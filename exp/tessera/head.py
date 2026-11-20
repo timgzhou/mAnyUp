@@ -131,7 +131,9 @@ def build(kind: str, nc: int) -> nn.Module:
 def train_head(kind, a, xs, cfg_dir, dev, spec: Spec):
     torch.manual_seed(a.seed)
     gen = torch.Generator().manual_seed(a.seed)
-    out = cfg_dir / ("head" if kind == "unet" else f"head_{kind}")
+    # seed > 0 (appendix seed repeats, 2026-11-19): its own dir, so seed 0's head (whose entropy maps
+    # the fractional-window configs read) is never skipped over or overwritten
+    out = cfg_dir / (("head" if kind == "unet" else f"head_{kind}") + (f"_seed{a.seed}" if a.seed else ""))
     if (out / "result.json").exists() and not a.limit:
         print(f"{kind}: {out / 'result.json'} exists, skip"); return
     net = build(kind, spec.n_out).to(dev).to(memory_format=torch.channels_last)

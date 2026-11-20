@@ -30,6 +30,7 @@ import argparse  # noqa: E402
 import glob  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
+import re  # noqa: E402
 import tempfile  # noqa: E402
 
 import matplotlib  # noqa: E402
@@ -59,13 +60,16 @@ VOID = (0.82, 0.82, 0.82)
 SEL = "#00e5ff"
 SEL_STRIPE = (0.0, 0.898, 1.0, 0.6)
 FIXED, BROKEN = (0.13, 0.4, 0.67), (0.8, 0.2, 0.15)
-LR = r"$S_{\mathrm{LR}}T_{\mathrm{season}}$"
+S_LR = r"$S_{\mathrm{LR}}T_{\mathrm{season}}$"
 MON = "JFMAMJJASOND"
 
 
-def checkpoint(task: str, q: str) -> str:
-    c = sorted(glob.glob(f"checkpoints/mistr_{task}_S6Tsea+S3Tmon-w6_q{q}_woracle*_seed0_*.pt"))
-    c = [p for p in c if not p.endswith("_state.pt") and "head16" not in p]
+def checkpoint(task: str, q: str, pair: str = "S6Tsea+S3Tmon-w6") -> str:
+    c = sorted(glob.glob(f"checkpoints/mistr_{task}_{pair}_q{q}_woracle*_seed0_*.pt"))
+    # round 1 only: no _state, head16 or backbone variants (terramind_tiny, base, ...)
+    c = [p for p in c if re.fullmatch(r"checkpoints/mistr_.+_woracle\d+_ep\d+_seed0_[0-9a-f]+\.pt", p)]
+    # round 1 = warm-up for half the epochs (drops stage-1-only woracle50_ep50 runs, 2026-11-20)
+    c = [p for p in c if (m := re.search(r"_woracle(\d+)_ep(\d+)_", p)) and 2 * int(m[1]) == int(m[2])]
     if len(c) != 1:
         raise FileNotFoundError(f"{task} q{q}: {c}")
     return pathlib.Path(c[0]).stem
@@ -165,13 +169,28 @@ def rgb_fn(task, seasons_s2):
     # whole steps not frame_valid
     x = np.where((x < -100) | (x == 0).all(1, keepdims=True), np.nan, x)
     x[~seasons_s2.frame_valid.numpy().astype(bool)] = np.nan
-    lo, hi = np.nanpercentile(x, 1), np.nanpercentile(x, 99) * 1.1
+    # one stretch per tile set by the per-pixel median over the seasons (method_parts.s2_stretch):
+    # a snowy / cloudy season saturates to white instead of darkening the others
+    with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
+        __import__("warnings").simplefilter("ignore", RuntimeWarning)
+        med = np.nanmedian(x, 0)
+    if np.isnan(med).all():
+        med = x
+    lo, hi = np.nanpercentile(med, 1), np.nanpercentile(med, 99.5) * 1.15
+    # seasons far apart in brightness (BioMassters: snow vs dark forest, > 2.5x in median): each
+    # season its own stretch (display only; noted in the caption)
+    b = [float(np.nanmedian(x[k])) for k in range(len(x)) if not np.isnan(x[k]).all()]
+    per_season = len(b) > 1 and min(b) > 0 and max(b) / min(b) > 2.5
+
     def f(k):
         if np.isnan(x[k]).all():
             return np.full(x.shape[2:] + (3,), VOID)
-        v = np.clip((x[k].transpose(1, 2, 0) - lo) / (hi - lo + 1e-9), 0, 1) ** 0.9
+        l_, h_ = ((np.nanpercentile(x[k], 1), np.nanpercentile(x[k], 99.5) * 1.15) if per_season
+                  else (lo, hi))
+        v = np.clip((x[k].transpose(1, 2, 0) - l_) / (h_ - l_ + 1e-9), 0, 1) ** 0.9
         v[np.isnan(v).any(-1)] = VOID
         return v
+    f.per_season = per_season
     return f
 
 
@@ -199,7 +218,16 @@ def stripes(ax, mask, cp, lo, lw=0.8):
     ax.set_ylim(TILE - 0.5, -0.5)
 
 
-def draw(task, r, tile, seasons_s2, cp, lo, title, path):
+def draw(task, r, tile, seasons_s2, cp, lo, title, path, only_used=False, coarse=None,
+         stats_in_title=True, side=None, fig=None, slots=None, key=True):
+    """only_used: season columns for the seasons with data only (YieldSAT: ~3 of 8).
+    coarse: the coarse pass's patch size, for the paper's labels ($S_8T_{sea}$; None: S_LR);
+    stats_in_title: append the metric change and the window / crop counts to the title.
+    side: (name, description) rotated at the left instead of the title on top.
+    fig: draw into this (sub)figure and do not save (path ignored); slots: season columns to
+    reserve, so blocks with fewer seasons keep the right-hand panels aligned (blank at the gap);
+    key: draw the "selected point" key (one per combined figure)."""
+    LR = S_LR if coarse is None else rf"$S_{{{coarse}}}T_{{sea}}$"
     cls = task.kind == "classification"
     NS = len(r["used"])
     names = season_labels(seasons_s2, NS)
@@ -239,7 +267,8 @@ def draw(task, r, tile, seasons_s2, cp, lo, title, path):
 
     P = {}
     raw = seasons_s2.data.float().numpy()
-    for s in range(NS):
+    shown = [s for s in range(NS) if r["used"][s] or not only_used]
+    for s in shown:
         # constant fill (BioMassters): share of the panel at its most common nonzero B04 value
         b = raw[s, list(Paired_spec(task)["S2"].bands).index("B04")].ravel()
         b = b[b != 0]
@@ -255,12 +284,13 @@ def draw(task, r, tile, seasons_s2, cp, lo, title, path):
             else:
                 img(ax, np.full((TILE, TILE, 3), VOID))
                 ax.text(TILE / 2, TILE / 2, "no data", ha="center", va="center", fontsize=6)
-        P[f"sl{s}"] = (sl, f"{names[s]} token loss")
+        P[f"sl{s}"] = (sl, (f"{names[s]} token loss" if coarse is None
+                            else f"{names[s]} {LR}\nprediction loss"))
 
     def lrloss(ax):
         img(ax, r["loss0"], cmap=lcmap, vmin=0, vmax=vmax)
         stripes(ax, picked, cp, lo)
-    P["lrloss"] = (lrloss, LR + " loss")
+    P["lrloss"] = (lrloss, LR + (" loss" if coarse is None else " prediction loss"))
 
     def unc(ax):
         img(ax, r["unc"], cmap="viridis")
@@ -286,17 +316,21 @@ def draw(task, r, tile, seasons_s2, cp, lo, title, path):
             stripes(ax, picked, cp, lo)
         P["chg"] = (chg, "MiSTR |error| change")
 
-    cols = [(f"in{s}", f"sl{s}") for s in range(NS)] + [("lrloss", "unc"), ("label", "pred0"),
+    cols = [(f"in{s}", f"sl{s}") for s in shown] + [("lrloss", "unc"), ("label", "pred0"),
                                                          ("pred1", "chg")]
     nc = len(cols)
+    gap = max(0, (slots or len(shown)) - len(shown))      # blank season columns
+    own = fig is None
     with plt.rc_context({"font.family": "serif", "font.serif": ["Liberation Serif", "Times"],
                          "mathtext.fontset": "stix", "font.size": 7, "hatch.linewidth": 0.6}):
-        fig = plt.figure(figsize=(1.2 * nc + 0.2, 3.3))
-        gs = fig.add_gridspec(2, nc + 1, width_ratios=[1] * (nc - 1) + [0.12, 1], left=0.01,
-                              right=0.99, top=0.84, bottom=0.2, wspace=0.06, hspace=0.32)
+        if own:
+            fig = plt.figure(figsize=(1.2 * (nc + gap) + 0.2, 3.3))
+        gs = fig.add_gridspec(2, nc + gap + 1, width_ratios=[1] * (nc + gap - 1) + [0.12, 1],
+                              left=0.01, right=0.99, top=0.84 if own else 0.93, bottom=0.2 if own else 0.19,
+                              wspace=0.06, hspace=0.32)
         axs = {}
         for j, (a_, b_) in enumerate(cols):
-            c = j if j < nc - 1 else nc
+            c = (j if j < len(shown) else j + gap) if j < nc - 1 else nc + gap
             for i, name in enumerate((a_, b_)):
                 ax = fig.add_subplot(gs[i, c])
                 P[name][0](ax)
@@ -306,21 +340,29 @@ def draw(task, r, tile, seasons_s2, cp, lo, title, path):
                 axs[name] = ax
         x0, x1 = axs["label"].get_position().x1, axs["pred1"].get_position().x0
         fig.add_artist(plt.Line2D([(x0 + x1) / 2] * 2, [0.06, 0.9], color="0.35", lw=0.8,
-                                  transform=fig.transFigure))
-        fig.suptitle(title + f"   |   {metric}   |   {r['windows']} windows, {r['crops']} crops",
-                     fontsize=8, y=0.98)
+                                  transform=fig.transSubfigure))
+        if side:        # paper: (name, description) rotated at the left, no title on top
+            fig.text(-0.012, 0.52, side[0], rotation=90, ha="right", va="center", fontsize=8,
+                     fontweight="bold")
+            if side[1]:
+                fig.text(0.004, 0.52, side[1], rotation=90, ha="right", va="center", fontsize=6.5)
+        else:
+            fig.suptitle(title + (f"   |   {metric}   |   {r['windows']} windows, {r['crops']} crops"
+                                  if stats_in_title else ""),
+                         fontsize=8, y=0.98)
 
         def cbar(cmap, norm, under, label):
             p0_, p1_ = axs[under[0]].get_position(), axs[under[-1]].get_position()
-            cax = fig.add_axes([p0_.x0, 0.105, p1_.x1 - p0_.x0, 0.022])
+            cax = fig.add_axes([p0_.x0, 0.105 if own else 0.1, p1_.x1 - p0_.x0, 0.022 if own else 0.025])
             cb = fig.colorbar(plt.cm.ScalarMappable(cmap=cmap, norm=norm), cax=cax,
                               orientation="horizontal")
             cb.set_label(label, fontsize=6, labelpad=1.5)
             cax.tick_params(labelsize=5.5, length=2, pad=1)
 
-        cbar(lcmap, plt.Normalize(0, vmax), ["sl0", f"sl{NS - 1}"],
+        cbar(lcmap, plt.Normalize(0, vmax), [f"sl{shown[0]}", f"sl{shown[-1]}"],
              ("cross-entropy" if cls else "squared error (standardized)")
-             + " (token losses and " + LR + " loss)")
+             + (" (token losses and " + LR + " loss)" if coarse is None
+                else " (" + LR + " prediction losses)"))
         cbar(plt.get_cmap("viridis"), plt.Normalize(np.nanmin(r["unc"]), np.nanmax(r["unc"])),
              ["unc"], "entropy" if cls else "variance over seasons")
         if cls:
@@ -336,13 +378,14 @@ def draw(task, r, tile, seasons_s2, cp, lo, title, path):
             cbar(vcmap, plt.Normalize(vlo, vhi), ["pred0"], "t/ha")
             cbar(dcmap, plt.Normalize(-dmax, dmax), ["chg"], "Δ|error| t/ha (blue: better)")
         h = Patch(facecolor="0.15", edgecolor=SEL, hatch="////", linewidth=0.9)
-        p = axs["label"].get_position() if cls else axs["label"].get_position()
-        fig.legend([h], ["selected window"], loc="upper left",
+        p = axs["label"].get_position()
+        key and fig.legend([h], ["selected point"], loc="upper left",
                    bbox_to_anchor=(p.x0 - 0.005, 0.16 if cls else 0.0),
                    frameon=False, fontsize=5.5, handlelength=1.6, handleheight=1.6,
                    borderaxespad=0)
-        fig.savefig(path, dpi=200, bbox_inches="tight", pad_inches=0.02)
-        plt.close(fig)
+        if own:
+            fig.savefig(path, dpi=200, bbox_inches="tight", pad_inches=0.02)
+            plt.close(fig)
     return float(m0), float(m1)
 
 

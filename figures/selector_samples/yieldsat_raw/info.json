@@ -1,0 +1,205 @@
+{
+ "run": "mistr_yieldsat_raw_S6Tsea+S3Tmon-w6_q25_woracle50_ep100_seed0_13d3792c",
+ "samples": [
+  {
+   "tile": "Brazil_DUP2_farm6_field346_soybean_2019@r-14c103",
+   "file": "00_Brazil_DUP2_farm6_field346_soybean_2019_r-14c103.png",
+   "coarse": 0.8556,
+   "mistr": 0.8557,
+   "windows": 4,
+   "plan_windows": 4,
+   "crops": 4,
+   "labelled": 0.585,
+   "picked_per_season": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    4,
+    0,
+    0
+   ]
+  },
+  {
+   "tile": "Argentina_DUP1_farm44_field552_soybean_2021@r-6c43",
+   "file": "01_Argentina_DUP1_farm44_field552_soybean_2021_r-6c43.png",
+   "coarse": 0.877,
+   "mistr": 0.84,
+   "windows": 23,
+   "plan_windows": 23,
+   "crops": 67,
+   "labelled": 0.428,
+   "picked_per_season": [
+    0,
+    0,
+    0,
+    1,
+    20,
+    2,
+    0,
+    0
+   ]
+  },
+  {
+   "tile": "Brazil_DUP2_farm6_field320_soybean_2023@r-1c105",
+   "file": "02_Brazil_DUP2_farm6_field320_soybean_2023_r-1c105.png",
+   "coarse": 1.1073,
+   "mistr": 1.1048,
+   "windows": 1,
+   "plan_windows": 1,
+   "crops": 3,
+   "labelled": 0.328,
+   "picked_per_season": [
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "tile": "Argentina_DUP1_farm52_field697_soybean_2022@r-13c42",
+   "file": "03_Argentina_DUP1_farm52_field697_soybean_2022_r-13c42.png",
+   "coarse": 0.667,
+   "mistr": 0.6752,
+   "windows": 36,
+   "plan_windows": 36,
+   "crops": 104,
+   "labelled": 0.321,
+   "picked_per_season": [
+    0,
+    0,
+    0,
+    4,
+    30,
+    2,
+    0,
+    0
+   ]
+  },
+  {
+   "tile": "Uruguay_DUP4_farm7_field217_soybean_2018@r43c-19",
+   "file": "04_Uruguay_DUP4_farm7_field217_soybean_2018_r43c-19.png",
+   "coarse": 0.8357,
+   "mistr": 0.8302,
+   "windows": 2,
+   "plan_windows": 2,
+   "crops": 4,
+   "labelled": 0.409,
+   "picked_per_season": [
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "tile": "Brazil_DUP2_farm5_field151_soybean_2022@r42c-19",
+   "file": "05_Brazil_DUP2_farm5_field151_soybean_2022_r42c-19.png",
+   "coarse": 0.9619,
+   "mistr": 0.9615,
+   "windows": 1,
+   "plan_windows": 1,
+   "crops": 3,
+   "labelled": 0.328,
+   "picked_per_season": [
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "tile": "Brazil_DUP2_farm5_field277_wheat_2018@r62c52",
+   "file": "06_Brazil_DUP2_farm5_field277_wheat_2018_r62c52.png",
+   "coarse": 2.9258,
+   "mistr": 2.9271,
+   "windows": 6,
+   "plan_windows": 6,
+   "crops": 16,
+   "labelled": 0.299,
+   "picked_per_season": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    4,
+    2,
+    0
+   ]
+  },
+  {
+   "tile": "Brazil_DUP2_farm5_field214_wheat_2023@r106c127",
+   "file": "07_Brazil_DUP2_farm5_field214_wheat_2023_r106c127.png",
+   "coarse": 0.9978,
+   "mistr": 0.9946,
+   "windows": 7,
+   "plan_windows": 7,
+   "crops": 17,
+   "labelled": 0.264,
+   "picked_per_season": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    4,
+    2
+   ]
+  },
+  {
+   "tile": "Argentina_DUP1_farm45_field591_wheat_2021@r34c50",
+   "file": "08_Argentina_DUP1_farm45_field591_wheat_2021_r34c50.png",
+   "coarse": 1.3252,
+   "mistr": 1.1739,
+   "windows": 56,
+   "plan_windows": 56,
+   "crops": 154,
+   "labelled": 0.385,
+   "picked_per_season": [
+    0,
+    7,
+    0,
+    49,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "tile": "Brazil_DUP2_farm6_field386_soybean_2023@r-29c-11",
+   "file": "09_Brazil_DUP2_farm6_field386_soybean_2023_r-29c-11.png",
+   "coarse": 1.1067,
+   "mistr": 1.1043,
+   "windows": 11,
+   "plan_windows": 11,
+   "crops": 33,
+   "labelled": 0.363,
+   "picked_per_season": [
+    0,
+    0,
+    0,
+    3,
+    8,
+    0,
+    0,
+    0
+   ]
+  }
+ ]
+}

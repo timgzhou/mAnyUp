@@ -1,0 +1,20 @@
+\begin{table*}[t]
+\centering
+\caption{\textbf{When to re-encode.} PASTIS mIoU and compute at equal \hrtok{} budget: the same entropy-picked windows ($q = 1/4$), each re-encoded at the months of one season; only \emph{which} season differs (grid: seasons cycle over the window lattice). Every entry: mean $\pm$ standard error over three seeds. GMACs, too, differ between seeds: selection is adaptive, so each trained checkpoint re-encodes a different number of tokens on the same test set (how many windows pass the global entropy threshold, and how many acquired months the picked season holds). The fixed model's cost is the same for every seed.}
+\label{tab:time-selector}
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{$S_{16}T_\mathrm{sea}$ + $S_8T_\mathrm{mon}$} & \multicolumn{2}{c}{$S_8T_\mathrm{sea}$ + $S_4T_\mathrm{mon}$} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+ & test mIoU & GMACs & test mIoU & GMACs \\
+\midrule
+no \hrtok{} & 43.3\,{\footnotesize$\pm$0.2} & 1.73\,{\footnotesize$\pm$0.00} & 53.0\,{\footnotesize$\pm$0.1} & 10.37\,{\footnotesize$\pm$0.00} \\
+\midrule
+random & 47.2\,{\footnotesize$\pm$0.2} & 3.34\,{\footnotesize$\pm$0.01} & 55.8\,{\footnotesize$\pm$0.1} & 21.89\,{\footnotesize$\pm$0.04} \\
+grid & 47.6\,{\footnotesize$\pm$0.1} & 3.34\,{\footnotesize$\pm$0.01} & 55.9\,{\footnotesize$\pm$0.2} & 21.82\,{\footnotesize$\pm$0.09} \\
+entropy & 47.4\,{\footnotesize$\pm$0.2} & 3.42\,{\footnotesize$\pm$0.01} & 55.3\,{\footnotesize$\pm$0.3} & 22.01\,{\footnotesize$\pm$0.13} \\
+attention & \textbf{49.7}\,{\footnotesize$\pm$0.0} & 3.45\,{\footnotesize$\pm$0.07} & \textbf{56.1}\,{\footnotesize$\pm$0.1} & 22.20\,{\footnotesize$\pm$0.12} \\
+\bottomrule
+\end{tabular}
+\end{table*}

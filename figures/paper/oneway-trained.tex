@@ -1,0 +1,22 @@
+\begin{table}[t]
+\centering
+\caption{\textbf{Trained second-pass attention designs} (\cref{fig:oneway-trained}). PASTIS; every model is trained from the same label-oracle warm-up per configuration and seed and differs only in its second-pass attention. Pairs $S_c$ \& $S_f$ = $S_cT_\text{sea}$ \& $S_fT_\text{mon}$. GMACs per sample and test mIoU, mean $\pm$ standard error over seeds.}
+\label{tab:oneway-trained}
+\scriptsize
+\setlength{\tabcolsep}{2.3pt}
+\begin{tabular}{l c rl rl rl}
+\toprule
+ & & \multicolumn{2}{c}{one-way (MiSTR)} & \multicolumn{2}{c}{self-attention} & \multicolumn{2}{c}{cross-attention} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+Pair & $q_s$ & GMACs & mIoU & GMACs & mIoU & GMACs & mIoU \\
+\midrule
+$S_{16}$ \& $S_{8}$ & 0.125 & 2.6 & 47.6$\pm$0.1 & 4.3 & 48.0$\pm$0.2 & 2.4 & 45.9$\pm$0.1 \\
+ & 0.25 & 3.4 & 49.5$\pm$0.2 & 5.3 & 49.5$\pm$0.2 & 2.9 & 46.6$\pm$0.1 \\
+ & 0.5 & 5.2 & 51.6$\pm$0.1 & 7.3 & 51.3$\pm$0.2 & 4.0 & 47.8$\pm$0.0 \\
+\midrule
+$S_{8}$ \& $S_{4}$ & 0.125 & 15.8 & 55.5$\pm$0.4 & 27.9 & 55.7$\pm$0.1 & 14.1 & 54.5$\pm$0.3 \\
+ & 0.25 & 22.1 & 56.4$\pm$0.3 & 36.1 & 56.6$\pm$0.2 & 17.5 & 54.8$\pm$0.2 \\
+ & 0.5 & 38.2 & 57.2$\pm$0.2 & 55.7 & 57.4$\pm$0.1 & 24.4 & 55.2$\pm$0.1 \\
+\bottomrule
+\end{tabular}
+\end{table}

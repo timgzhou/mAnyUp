@@ -13,6 +13,12 @@ run any of it, check out the tag `pre-mistr-cleanup` (2026-11-13), where it last
                     learned_select.py and the scripts built on them; manyup/mixres
                     residual / lossup / sign scorers. The fixed baselines now train in the new
                     code (RunConfig.fixed); its checkpoints re-evaluate equal (check_fixed).
+- `bio_arms_2026-11-15/`  the BioMassters rescue rounds (closed 2026-11-15, the paper keeps
+                    round 1): trainer options train.init_mix / coarse_loss / fine_loss /
+                    mixres_patch / warmup=select / freeze_blocks / tune_last (never committed:
+                    `pre_cleanup_vs_HEAD.patch` + the full files in `scripts/`), the dataset
+                    diagnostic, the last-2-blocks figure and the four launchers. Apply the patch
+                    on HEAD 2b908f1 to run any of it.
 - `scripts_slurm/`  launchers of finished experiment rounds.
 - `viz/`            figure scripts no paper figure uses (old rounds, the AnyUp-era plots).
 - `results/`        an old result backup and the APT octree calibration.

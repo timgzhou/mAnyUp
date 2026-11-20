@@ -1,0 +1,28 @@
+[zT_both_s3] epoch 1/6 loss 5.1275 76s
+[zT_both_s3] epoch 2/6 loss 3.7647 173s
+[zT_both_s3] epoch 3/6 loss 3.2499 272s
+[zT_both_s3] epoch 4/6 loss 3.0226 369s
+[zT_both_s3] epoch 5/6 loss 2.8718 468s
+[zT_both_s3] epoch 6/6 loss 2.7520 575s
+{"name": "zT_both_s3", "pool": "min", "eval_n": "1500", "seed": "3", "head": "both", "ref": "prev", "split": "test", "top1": {"hit0": 0.294, "hit6": 0.379, "hit12": 0.581, "hit24": 0.708, "med_abs": 12.0, "in_event": 0.605, "iou_pred": 0.4453, "date_pairs": 5.3, "dates": 6.3, "months": 6.7}, "top2": {"hit0": 0.313, "hit6": 0.389, "hit12": 0.607, "hit24": 0.713, "med_abs": 12.0, "in_event": 0.636, "iou_pred": 0.4533, "date_pairs": 10.5, "dates": 11.8, "months": 6.7}}
+[zT_diff_s3] epoch 1/6 loss 2.2302 110s
+[zT_diff_s3] epoch 2/6 loss 1.6742 260s
+[zT_diff_s3] epoch 3/6 loss 1.4232 387s
+[zT_diff_s3] epoch 4/6 loss 1.3110 524s
+[zT_diff_s3] epoch 5/6 loss 1.2394 633s
+[zT_diff_s3] epoch 6/6 loss 1.1785 756s
+{"name": "zT_diff_s3", "pool": "min", "eval_n": "1500", "seed": "3", "head": "diff", "split": "test", "top1": {"hit0": 0.233, "hit6": 0.319, "hit12": 0.506, "hit24": 0.667, "med_abs": 12.0, "in_event": 0.539, "iou_pred": 0.4516, "date_pairs": 5.3, "dates": 6.3, "months": 6.7}, "top2": {"hit0": 0.238, "hit6": 0.345, "hit12": 0.521, "hit24": 0.655, "med_abs": 12.0, "in_event": 0.557, "iou_pred": 0.4432, "date_pairs": 10.6, "dates": 11.8, "months": 6.7}}
+[zT_both_s4] epoch 1/6 loss 5.1347 90s
+[zT_both_s4] epoch 2/6 loss 3.7545 203s
+[zT_both_s4] epoch 3/6 loss 3.2466 313s
+[zT_both_s4] epoch 4/6 loss 3.0202 420s
+[zT_both_s4] epoch 5/6 loss 2.8548 518s
+[zT_both_s4] epoch 6/6 loss 2.7518 629s
+{"name": "zT_both_s4", "pool": "min", "eval_n": "1500", "seed": "4", "head": "both", "ref": "prev", "split": "test", "top1": {"hit0": 0.279, "hit6": 0.361, "hit12": 0.567, "hit24": 0.687, "med_abs": 12.0, "in_event": 0.587, "iou_pred": 0.4412, "date_pairs": 5.3, "dates": 6.3, "months": 6.7}, "top2": {"hit0": 0.296, "hit6": 0.371, "hit12": 0.585, "hit24": 0.708, "med_abs": 12.0, "in_event": 0.611, "iou_pred": 0.4399, "date_pairs": 10.6, "dates": 11.8, "months": 6.7}}
+[zT_diff_s4] epoch 1/6 loss 2.2304 61s
+[zT_diff_s4] epoch 2/6 loss 1.6766 145s
+[zT_diff_s4] epoch 3/6 loss 1.4129 233s
+[zT_diff_s4] epoch 4/6 loss 1.3044 317s
+[zT_diff_s4] epoch 5/6 loss 1.2314 399s
+[zT_diff_s4] epoch 6/6 loss 1.1666 481s
+{"name": "zT_diff_s4", "pool": "min", "eval_n": "1500", "seed": "4", "head": "diff", "split": "test", "top1": {"hit0": 0.23, "hit6": 0.319, "hit12": 0.503, "hit24": 0.677, "med_abs": 12.0, "in_event": 0.54, "iou_pred": 0.4355, "date_pairs": 5.3, "dates": 6.3, "months": 6.7}, "top2": {"hit0": 0.239, "hit6": 0.329, "hit12": 0.513, "hit24": 0.667, "med_abs": 12.0, "in_event": 0.545, "iou_pred": 0.4333, "date_pairs": 10.5, "dates": 11.8, "months": 6.7}}

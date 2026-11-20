@@ -49,3 +49,7 @@ results/pastis/conf/
 figures/**/*.pt
 *.lock
 archive/**/checkpoints/
+# Overleaf clone (own git repo), large render caches and ad-hoc checkpoints under results/
+/paper/
+results/geoidchange/tracklong_samples_cache/
+results/geoidchange/ckpt/

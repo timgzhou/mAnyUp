@@ -2,7 +2,8 @@
 sample on the test split, read ONLY from results/<task>/mistr.csv (no earlier rounds mixed in).
 
     python -m exp.viz.round1_tradeoff  -> figures/round1_tradeoff.png
-    python -m exp.viz.round1_tradeoff --x ms  -> figures/round1_tradeoff_ms.png: x = measured GPU
+    python -m exp.viz.round1_tradeoff --x ms  -> figures/round1_tradeoff_ms_all.png (all 4 datasets;
+        the PASTIS + YieldSAT paper-style version is exp.viz.round1_throughput): x = measured GPU
         time per sample (exp.bench.mistr_throughput: L40S, data on the GPU, each run at its fastest
         batch size of 32 / 64 / 128 / 256) instead of
         GMACs; runs without a measurement are left out
@@ -162,7 +163,7 @@ def main():
     fig.suptitle("Round 1 (new code), seed 0, runs finished so far — RMSE axes flipped: up is better",
                  fontsize=10, color=INK, x=.01, ha="left")
     fig.tight_layout(rect=(0, .04, 1, .97))
-    out = Path("figures/round1_tradeoff.png" if X == "gmacs" else "figures/round1_tradeoff_ms.png")
+    out = Path("figures/round1_tradeoff.png" if X == "gmacs" else "figures/round1_tradeoff_ms_all.png")
     fig.savefig(out, dpi=160)
     print(f"wrote {out}")
 

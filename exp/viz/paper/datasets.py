@@ -390,33 +390,34 @@ GEOID_REC = "EMSR275-1-4_q1"     # the flood-tracking paper example (exp.viz.geo
 
 
 def geoid_example(chip: str | None, ncols: int) -> dict:
-    """The data the flood-tracking models read (exp.geoidchange.tiletrack): one 512 px quadrant
-    of a GEOID-Flood scene, as the monthly same-orbit series the models are TRAINED on
-    (MonthlyTrack; temporal CutMix not applied here) and the dense same-orbit series they are
-    TESTED on (Track), each an 8-timestep window holding the labelled date at position 4 (the
-    evaluation position). Label: GEOID-Flood's 3-class map, which exists for that date only."""
-    from exp.geoidchange.tiletrack import MonthlyTrack, Track
+    """The data the flood-tracking models read (round O, App. K: exp.geoidchange.tiletrack data=long,
+    long2 root): one 512 px quadrant of a GEOID-Flood scene as its DENSE same-orbit S1 series (up to
+    24 passes before and after the event scene; models see T = 32), shown as the ncols consecutive
+    passes around the labelled date (event at position 16 of 32, as the main-text example). Label:
+    GEOID-Flood's 3-class map, which exists for that date only. (Until 2026-11-20 this row showed the
+    older monthly (train) + dense (test) pair, which round O no longer uses.)"""
+    from exp.geoidchange.tiletrack import LongTrack
     want = chip or GEOID_REC
-    rows, mark = [], []
-    for r, (name, ds) in enumerate((("monthly", MonthlyTrack("test", 8)),
-                                    ("dense", Track("test", 8, three=True)))):
-        ds.k_post = 4
-        i = next(i for i, rr in enumerate(ds.recs) if f"{rr['key']}_q{rr['quad']}" == want)
-        x, _, valid, k, y, rday = ds[i][:6]
-        f = poster.gray_series(x[:, 0])
-        gap = int(np.median(np.diff(rday)))
-        rows.append((f"S1 {name}\n({len(x)} of {len(ds.recs[i]['idx'])})",
-                     [(f[t] if valid[t] else None, "labelled date" if t == k else
-                       f"{int(round(rday[t])):+d} d") for t in range(len(x))]))
-        mark.append((r, int(k)))
+    LongTrack.root = "data/GEOID-Flood-tileseries-long2/cache"
+    ds = LongTrack("test", 32)
+    ds.k_post = 16
+    i = next(i for i, rr in enumerate(ds.recs) if f"{rr['key']}_q{rr['quad']}" == want)
+    x, _, valid, k, y, rday = ds[i][:6]
+    k = int(k)
+    lo = min(max(0, k - ncols // 2), len(x) - ncols)
+    f = poster.gray_series(x[lo:lo + ncols, 0])
+    row = [(f[t] if valid[lo + t] else None, "labelled date" if lo + t == k else
+            f"{int(round(rday[lo + t])):+d} d") for t in range(ncols)]
+    gap = float(np.median(np.concatenate([np.diff(r["rday"]) for r in ds.recs])))
+    passes = int(np.median([len(r["idx"]) for r in ds.recs]))
     label = y.astype(int).copy()
     label[label < 0] = 255
     frac = {c: (label == c).mean() for c in GEOID_NAMES}
     return dict(
         name="geoid", title=f"GEOID-Flood S1 series · {want.replace('_q', ' quadrant ')} (test)",
-        sub=f"flood mapping · 10 m · 512 × 512 px · median {ST['geoid']['monthly']['passes'][1]} "
-            f"monthly (train) / {ST['geoid']['dense']['passes'][1]} dense (test) S1 passes",
-        rows=rows, mark=mark, mark_text="GEOID-Flood label",
+        sub=f"flood tracking · 10 m · 512 × 512 px · dense same-orbit S1, a pass every ~{gap:.0f} d "
+            f"(median {passes} passes per series, windows of 32)",
+        rows=[(f"S1 VV\n({ncols} of 32)", row)], mark=[(0, k - lo)], mark_text="GEOID-Flood label",
         label=poster.colorize(label, GEOID_COLORS), label_title="3-class flood map",
         legend=[Patch(fc=GEOID_COLORS[c], ec="0.5", lw=0.4, label=GEOID_NAMES[c])
                 for c in GEOID_NAMES if frac[c] > 0])

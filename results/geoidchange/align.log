@@ -1,0 +1,3 @@
+val: 4000 chips, 487 tiles | |shift| px pct 10/50/90 [1.14 1.49 2.07] | corr at 0 0.729 -> at peak 0.934
+test: 6000 chips, 1168 tiles | |shift| px pct 10/50/90 [0.89 1.72 3.95] | corr at 0 nan -> at peak nan
+train: 16000 chips, 3587 tiles | |shift| px pct 10/50/90 [1.05 1.73 2.59] | corr at 0 nan -> at peak nan

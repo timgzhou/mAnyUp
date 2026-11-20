@@ -11,7 +11,10 @@ samples as the T = 32 evaluation. Fixed resolution scores are unchanged by the c
 not: its batch-shared crop budget can no longer go to passes after the event. Rows carry trunc = true and only
 per_k (one entry per k).
 
-    python -m exp.geoidchange.trackN_rescore NAME LR CROP [stride=1 qs=0.0625,0.125,0.25 seed=0 attn=sdpa trunc=0 n=0 q_unit=abs]
+    python -m exp.geoidchange.trackN_rescore NAME LR CROP [stride=1 qs=0.0625,0.125,0.25 seed=0 attn=sdpa trunc=0 n=0 q_unit=abs
+                                                          ks=8,12,16,20,24 root=data/GEOID-Flood-tileseries-long2/cache out=...]
+    ks / root: late event positions (2026-11-20, App. K): root=data/GEOID-Flood-tileseries-long3/cache (31 passes of
+    history, test only) ks=24,28,31
       -> results/geoidchange/trackN_rescore.jsonl   (one row per (q, lag))
 """
 import json
@@ -33,9 +36,11 @@ def main(a):
     trunc = kw.get("trunc", "0") == "1"
     qs = [float(x) for x in kw.get("qs", "0").split(",")]
     tt.ATTN = kw.get("attn", "sdpa")
+    ks = [int(x) for x in kw.get("ks", ",".join(map(str, KS))).split(",")]
+    root = kw.get("root", "data/GEOID-Flood-tileseries-long2/cache")
     tt.FAST_PREP = kw.get("fast_prep", "1") == "1"   # raw dB from the workers, normalized on the GPU (bit-identical)
     L = tt.LongTrack
-    L.root, L.stride, L.min_hist, L.near_days, L.ref_n = "data/GEOID-Flood-tileseries-long2/cache", st, 30.0, 30.0, 0
+    L.root, L.stride, L.min_hist, L.near_days, L.ref_n = root, st, 30.0, 30.0, 0
     L.mix_p = 0.0
     net = tt.EventTrack(lr, crop if crop else 32, "self", 3).cuda().eval()
     net.load_state_dict(torch.load(f"checkpoints/geoidchange/{name}_s{seed}.pt", map_location="cuda"))
@@ -52,15 +57,15 @@ def main(a):
             f.write(json.dumps(row) + "\n")
 
     base = {"name": name, "seed": seed, "stride": st, "lr_ps": lr, "crop": crop, "trunc": trunc, "n": n,
-            "q_unit": net.q_unit}
-    ref = L("test", 32, n=n, ks=KS)
+            "q_unit": net.q_unit, "root": root}
+    ref = L("test", 32, n=n, ks=ks)
     t0 = time.time()
     if trunc:
         assert st == 1, "strided runs: the cut changes nothing (causal), use the T = 32 rows"
         keep = {(r["key"], r["quad"], r["k_fix"]) for r in ref.recs}
         per = {cq: {} for cq in combos}
         lt = {cq: [] for cq in combos}
-        for k in KS:
+        for k in ks:
             ds = L("test", k + 1, ks=[k])
             ds.recs = [r for r in ds.recs if (r["key"], r["quad"], k) in keep]
             res = tt.evaluate_multi(net, ds, combos)

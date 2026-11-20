@@ -24,8 +24,8 @@ ATTENTION = ("one_way", "fine_reads_coarse", "joint")
 ENCODER_ATTN = {"one_way": "cross_hr", "fine_reads_coarse": "cross", "joint": "joint"}
 WHERE = ("uncertainty", "random", "grid", "oracle")
 WHEN = ("attention", "entropy", "oracle", "random", "all", "attention2", "disagree", "anchor",
-        "jattn", "jent", "jpair")
-WARMUP = ("none", "oracle", "random")
+        "jattn", "jent", "jpair", "grid", "a2d2")
+WARMUP = ("none", "oracle", "random", "select")
 
 
 @dataclass
@@ -48,6 +48,10 @@ class ModelConfig:
     #                                 then pooled, the legacy fixed models' head)
     months_prior: bool = False      # the decoder's log(present months) prior (legacy models)
     type_embedding: bool = False    # a learned embedding marking fine tokens (legacy models)
+    # the model's input tile (2026-11-20): 64 px, or each 64 px sample split into independent
+    # 32 / 16 px tiles (less context per sequence, less attention compute); metrics and GMACs
+    # stay per 64 px sample
+    tile_px: int = 64
 
 
 @dataclass
@@ -55,7 +59,7 @@ class SelectConfig:
     """The window selector (manyup.mistr.selection.WindowSelector)."""
     where: str = "uncertainty"      # uncertainty | random | grid | oracle
     when: str = "attention"         # attention | entropy | oracle | random | all | attention2 |
-                                    # disagree | anchor (two steps per window) | jattn | jent | jpair
+                                    # disagree | anchor (two steps per window) | a2d2 (four) | jattn | jent | jpair
                                     # (joint (window, step) threshold): selection.py
     percentage: float = 0.25        # q: the share of windows selected (where uncertainty: of the
     #                                 training distribution, one global threshold; else per sample)
@@ -65,10 +69,17 @@ class SelectConfig:
     # model for several budgets
     percentage_choices: str = ""
     extra_steps_choices: str = ""
+    # which step an extra pair adds to a picked window: the next most attended (attention) or the
+    # one whose own coarse map disagrees most with the top step's (disagree: the anchor pick)
+    extra_pick: str = "attention"
     # where uncertainty: never pick a window with < half of its pixels holding S2 input (raw 0 in
     # every band in every valid month: YieldSAT outside the field polygon / tile padding); those
     # windows rank below every other in the threshold, so the budget moves to windows with data
     input_mask: bool = False
+    # where uncertainty (2026-11-16, BioMassters): never pick a window whose coarse prediction stays
+    # below min_pred (the target's units, t/ha) at every pixel (predicted non-forest: the coarse
+    # pass handles it); the threshold table tracks eligible windows only (q = share of them). 0 = off
+    min_pred: float = 0.0
 
 
 @dataclass
@@ -83,6 +94,9 @@ class BaselineConfig:
     r: str = "0.25,0.085,0.043"     # tldr: tokens merged per block, shares of the input tokens
     keep: float = 0.5           # apt: share of coarse cells kept coarse (results/<task>/apt.json)
     scorer: str = "entropy"     # apt: entropy | laplacian (upstream's two patch scorers)
+    out_px: int = 1             # upsample features: the output cell side in px. 1: per pixel (both
+    #                             papers); o > 1: upsampled to a (P/o)^2 grid, a head writes o x o px
+    #                             per cell (MiSTR-like; init = the fixed head's map pooled to o x o)
 
 
 @dataclass
@@ -95,7 +109,11 @@ class TrainConfig:
     # warm-up: the first warmup_epochs train with warmup_windows windows of each sample picked by
     # the label oracle (or at random), every present month, attention warmup_attention; then the
     # selector, the optimizer restarted (backbone at lr x 0.1), the best val epoch from after
-    warmup: str = "none"               # none | oracle | random
+    warmup: str = "none"               # none | oracle | random | select
+    # (select, 2026-11-16: the run's own selector with where = label oracle at select.percentage,
+    # its "when" as configured (attention: one season per window); warmup_windows = 0.
+    # warmup_epochs = epochs: a stage-1-only run, its LAST epoch saved -- shared by the stage-2
+    # runs of every q of a resolution pair via train.init_from)
     warmup_epochs: int = 0
     warmup_windows: int = 0
     warmup_attention: str = "joint"
@@ -103,7 +121,8 @@ class TrainConfig:
     freeze_model: bool = False         # the model stays as loaded (training-free baselines)
     compute_split: str = "val"         # the split GMACs are traced on
     eval_percentages: str = ""         # after training, also test at each "q:extra" of this
-    #                                    comma list (thresholds refit on val), one row each
+    #                                    comma list (thresholds refit on val), one row each;
+    #                                    q = the run's own percentage ("q:0.5,q:1")
     gpu_data: bool = True              # composite on the GPU (manyup.mistr.data)
     num_workers: int = 8
     max_hours: float | None = None     # stop before an epoch that would end past this; resume
@@ -147,6 +166,7 @@ class RunConfig:
             b = self.baseline
             tag = (f"{b.method}_{self.task}_S{m.coarse_patch}T{b.tokens[:3]}"
                    + {"upsample": f"-{b.upsampler}" + ("-pred" if b.space == "predictions" else "")
+                      + (f"-o{b.out_px}" if b.out_px != 1 else "")
                       + ("-lp" if t.head_only else ""),
                       "tldr": f"-r{b.r}" + ("-ft" if t.epochs else ""),
                       "apt": f"-w{m.window_px}-keep{b.keep:g}"
@@ -158,14 +178,18 @@ class RunConfig:
                    + (f"_x{s.extra_steps:g}" if s.extra_steps else "")
                    + (f"_qset{s.percentage_choices.replace(',', '-')}" if s.percentage_choices else "")
                    + (f"_xset{s.extra_steps_choices.replace(',', '-')}" if s.extra_steps_choices else "")
+                   + ("_xdis" if s.extra_pick == "disagree" else "")
                    + (f"_where-{s.where}" if s.where != "uncertainty" else "")
                    + ("_inmask" if s.input_mask else "")
+                   + (f"_minp{s.min_pred:g}" if s.min_pred else "")
                    + (f"_when-{s.when}" if s.when != "attention" else "")
-                   + (f"_w{t.warmup}{t.warmup_epochs}" if t.warmup != "none" else "")
+                   + (f"_w{t.warmup}{t.warmup_epochs}" + ("-ow" if t.warmup_attention == "one_way" else "")
+                      if t.warmup != "none" else "")
                    + (f"_{m.attention}" if m.attention != "one_way" else ""))
         tag += ("" if m.coarse_head else "_head16") + ("_prior" if m.months_prior else "") \
             + ("_type" if m.type_embedding else "") \
             + (f"_{m.backbone}" if m.backbone != "tiny" else "") \
+            + (f"_t{m.tile_px}" if m.tile_px != 64 else "") \
             + ("_warm" if t.init_from else "")
         return f"{tag}_ep{t.epochs}_seed{t.seed}_{h}"
 
@@ -176,6 +200,8 @@ class RunConfig:
             raise ValueError(f"model.attention {m.attention!r} / coarse_time {m.coarse_time!r}")
         if m.coarse_patch not in (2, 4, 6, 8, 10, 12, 14, 16):
             raise ValueError(f"model.coarse_patch {m.coarse_patch}: 16, 14, 12, 10, 8, 6, 4 or 2")
+        if m.tile_px not in (16, 32, 64) or m.coarse_patch > m.tile_px:
+            raise ValueError(f"model.tile_px {m.tile_px}: 64, 32 or 16, >= model.coarse_patch")
         if t.warmup not in WARMUP or t.warmup_attention not in ATTENTION:
             raise ValueError(f"train.warmup {t.warmup!r} / warmup_attention {t.warmup_attention!r}")
         if self.fixed:
@@ -192,6 +218,8 @@ class RunConfig:
                     or b.upsampler not in ("bilinear", "anyup", "upa")
                     or b.space not in ("features", "predictions")
                     or (b.space == "predictions" and b.upsampler == "anyup")
+                    or (b.out_px != 1 and (b.method != "upsample" or b.space != "features"
+                                           or b.upsampler == "upa"))
                     or m.attention != "joint"):
                 raise ValueError(f"baseline {b}: attention joint")
             if not t.init_from:
@@ -214,6 +242,8 @@ class RunConfig:
             raise ValueError("select.when entropy: classification tasks only")
         if (s.extra_steps or s.extra_steps_choices) and s.when != "attention":
             raise ValueError("select.extra_steps / extra_steps_choices: with when attention")
+        if s.extra_pick not in ("attention", "disagree"):
+            raise ValueError(f"select.extra_pick {s.extra_pick!r}: attention | disagree")
         qset = [float(v) for v in s.percentage_choices.split(",") if v]
         xset = [float(v) for v in s.extra_steps_choices.split(",") if v]
         if (not 0 < s.percentage <= 1 or s.extra_steps < 0 or not all(0 < v <= 1 for v in qset)
@@ -224,9 +254,10 @@ class RunConfig:
         if self.fine_patch >= m.coarse_patch:
             raise ValueError("the fine tokens must be finer than model.coarse_patch")
         if (t.warmup != "none") != (t.warmup_epochs > 0) or (t.warmup != "none" and not (
-                t.warmup_epochs < t.epochs and t.warmup_windows > 0 and not t.init_from)):
-            raise ValueError("train.warmup: warmup_epochs in (0, epochs), warmup_windows > 0, "
-                             "no init_from")
+                t.warmup_epochs <= t.epochs and (t.warmup_windows > 0) != (t.warmup == "select")
+                and not t.init_from)):
+            raise ValueError("train.warmup: warmup_epochs in (0, epochs] (= epochs: stage 1 only), "
+                             "warmup_windows > 0 (0 for select), no init_from")
         if t.freeze_model:
             raise ValueError("train.freeze_model: baselines only")
 

@@ -1,0 +1,584 @@
+diff --git a/exp/mistr/train.py b/exp/mistr/train.py
+index a330701..e0bcee9 100644
+--- a/exp/mistr/train.py
++++ b/exp/mistr/train.py
+@@ -33,15 +33,18 @@ from manyup.mistr import load_legacy  # noqa: E402
+ from manyup.mistr.baselines import build_model, build_selector_for  # noqa: E402
+ from manyup.mistr.config import ENCODER_ATTN, RunConfig, apply_overrides, load  # noqa: E402
+ from manyup.mistr.data_cpu import loader  # noqa: E402
+-from manyup.mistr.selection import CoarsePass, WindowSelector, build_warmup  # noqa: E402
++from manyup.mistr.selection import (CoarsePass, WindowSelector, build_selector,  # noqa: E402
++                                     build_warmup)
++from manyup.mistr.windows import TILE  # noqa: E402
+ 
+ 
+ def n_crops(plan) -> int:
+     return sum(len(p) for p in plan) if isinstance(plan, list) else len(plan)
+ 
+ 
+-def step(model, selector, batch):
+-    """One batch -> (logits, auxiliary loss or None, crops)."""
++def step(model, selector, batch, parts: bool = False):
++    """One batch -> (logits, auxiliary loss or None, crops); parts: + (the second pass's
++    MixedPassOutput, the Selection), for stage2_terms (training only)."""
+     ctx = CoarsePass.from_batch(model, batch)
+     sel = selector(ctx)
+     reuse = not model.training and not torch.is_grad_enabled()    # inference: embed once
+@@ -53,9 +56,104 @@ def step(model, selector, batch):
+     if model.cfg.crop_time == "season":     # the model encodes one crop per (window, season)
+         plan = ([p.per_season(batch.season.to(p.b.device)) for p in plan] if isinstance(plan, list)
+                 else plan.per_season(batch.season.to(plan.b.device)))
++    if parts:
++        return out.prediction, sel.aux, n_crops(plan), (out, sel)
+     return out.prediction, sel.aux, n_crops(plan)
+ 
+ 
++def crop_mask(plans, B: int, dev) -> torch.Tensor:
++    """(B, 64, 64) bool: the tile pixels some crop of the plans covers."""
++    m = torch.zeros(B, TILE, TILE, dtype=torch.bool, device=dev)
++    for p in plans:
++        k = p.patch
++        ar = torch.arange(k, device=dev)
++        Y = (p.py.to(dev)[:, None] + ar)[:, :, None].expand(-1, k, k)
++        X = (p.px.to(dev)[:, None] + ar)[:, None, :].expand(-1, k, k)
++        b = p.b.to(dev)[:, None, None].expand(-1, k, k)
++        ok = (Y >= 0) & (Y < TILE) & (X >= 0) & (X < TILE)
++        m[b[ok], Y[ok], X[ok]] = True
++    return m
++
++
++def masked_task_loss(loss_fn, pred, target, mask):
++    """The task loss over the mask's pixels only (cross-entropy: the rest set to its ignore
++    index; MSE: the mean over the mask)."""
++    if isinstance(loss_fn, nn.CrossEntropyLoss):
++        t = target.masked_fill(~mask, loss_fn.ignore_index)
++        if not (t != loss_fn.ignore_index).any():
++            return pred.sum() * 0.0
++        return loss_fn(pred, t)
++    if type(loss_fn).__name__ == "_MSE":
++        if not mask.any():
++            return pred.sum() * 0.0
++        return ((pred[:, 0].float() - target.float()) ** 2)[mask].mean()
++    raise NotImplementedError(f"train.fine_loss with {type(loss_fn).__name__}")
++
++
++def stage2_terms(model, out, sel, batch, target, loss_fn, tc) -> dict:
++    """train.coarse_loss / fine_loss: the task loss of the coarse tokens' prediction alone (the
++    readout with no crops, every pixel) and of the crops' alone (the readout without the season
++    tokens, over the pixels the crops cover), both from the second pass's own tokens. -> {name:
++    unweighted loss}."""
++    _, _, season, present = model._inputs(batch.ms, batch.ss, batch.season, batch.present)
++    lr_F, hr_F = out.coarse_features, out.fine_features
++    terms = {}
++    if tc.coarse_loss:
++        p = model.decode(lr_F, hr_F[:0], [], season, present).float()
++        terms["coarse"] = loss_fn(p, target)
++    if tc.fine_loss:
++        plan = sel.plan
++        if model.cfg.crop_time == "season":
++            s = season.to(plan.b.device) if not isinstance(plan, list) else season
++            plan = ([q.per_season(s) for q in plan] if isinstance(plan, list)
++                    else plan.per_season(s))
++        plans, logw = model.split(plan, sel.logw)
++        if plans and len(hr_F):
++            model.readout.no_base = True
++            try:
++                p = model.decode(lr_F, hr_F, plans, season, present, logw).float()
++            finally:
++                model.readout.no_base = False
++            terms["fine"] = masked_task_loss(loss_fn, p, target,
++                                             crop_mask(plans, target.shape[0], target.device))
++        else:
++            terms["fine"] = lr_F.sum() * 0.0
++    return terms
++
++
++def blend_init(model, ckpt: str, w: float) -> tuple[int, list[str]]:
++    """train.init_mix: every floating tensor of the model whose shape checkpoints/<ckpt>.pt
++    shares -> (1 - w) itself + w the checkpoint's. -> (tensors blended, names kept as loaded)."""
++    sd = torch.load(f"checkpoints/{ckpt}.pt", map_location="cpu", weights_only=False)["model"]
++    n, kept = 0, []
++    with torch.no_grad():
++        for k, v in model.state_dict().items():
++            if k in sd and sd[k].shape == v.shape and v.is_floating_point():
++                v.mul_(1 - w).add_(sd[k].to(v), alpha=w)
++                n += 1
++            else:
++                kept.append(k)
++    return n, kept
++
++
++def fine_fixed_model(task, cfg: RunConfig, model):
++    """train.mixres_patch: the fixed S<f>Tmon pass of a mixed-resolution fixed run, sharing
++    every parameter with `model` (the S<c>Tsea one): its backbone, its head at c px (a finer
++    token's map area-pooled to its footprint, as MiSTR reads crops) and its readout score."""
++    from manyup.mistr.model import MiSTR
++    mc = replace(cfg.model, coarse_patch=cfg.train.mixres_patch, coarse_time="month")
++    fine = MiSTR(task, mc, pretrained=False, head_px=model.head_px).cuda()
++    fine.mix.encoder, fine.mix.hr_type = model.mix.encoder, model.mix.hr_type
++    fine.head = model.head
++    if fine.readout.score is not None:
++        fine.readout.score = model.readout.score
++    own = {id(p) for p in model.parameters()}
++    loose = [k for k, p in fine.named_parameters() if id(p) not in own]
++    if loose:
++        raise RuntimeError(f"mixres: fine model parameters not shared: {loose[:5]}")
++    return fine, replace(cfg, model=mc)
++
++
+ @torch.no_grad()
+ def evaluate(model, selector, task, dl, limit=0):
+     model.eval()
+@@ -154,9 +252,11 @@ def set_attn(model, attention: str):
+     model.cfg = replace(model.cfg, attention=attention)
+ 
+ 
+-def warmup_selector(cfg: RunConfig):
++def warmup_selector(cfg: RunConfig, model=None):
+     """The warm-up's selector: train.warmup_windows windows of the window lattice per sample,
+     by the label oracle (train.warmup oracle) or at random, every present month."""
++    if cfg.train.warmup == "select":    # the run's selector, where = label oracle
++        return build_selector(replace(cfg.select, where="oracle"), cfg.model.window_px, model)
+     return build_warmup(cfg.train.warmup, cfg.model.window_px, cfg.train.warmup_windows)
+ 
+ 
+@@ -175,8 +275,14 @@ def run(cfg: RunConfig) -> dict:
+     if tc.init_from:
+         unused = load_legacy(model, tc.init_from)
+         print(f"warm start from {tc.init_from} (unused keys: {len(unused)})")
++        if tc.init_mix:
++            nb, kept = blend_init(model, tc.init_mix, tc.init_mix_weight)
++            print(f"  blended {tc.init_mix_weight:g} x {tc.init_mix}: {nb} tensors; kept from "
++                  f"{tc.init_from}: {kept}")
+         if not cfg.model.type_embedding:    # a checkpoint trained with it: dropped here
+             model.mix.hr_type.data.zero_()
++        if hasattr(model, "after_warm_start"):  # (new modules initialized from the warm weights)
++            model.after_warm_start()
+     bs = tc.batch_size or task.batch_size[16]
+     if tc.gpu_data:
+         from manyup.mistr.data import gpu_loader
+@@ -189,6 +295,23 @@ def run(cfg: RunConfig) -> dict:
+     example = (b0.ms, b0.ss)
+     selector = build_selector_for(task, cfg, model, example)
+     nets = nn.ModuleList(selector.modules())
++    fine = fine_sel = None
++    if tc.mixres_patch:
++        fine, cfg_f = fine_fixed_model(task, cfg, model)
++        fine_sel = build_selector_for(task, cfg_f, fine, example)
++        print(f"mixres: {tc.mixres_share:g} of the batches at S{tc.mixres_patch}Tmon, shared "
++              f"weights (head {model.head_px} px)")
++
++    def validate(sel, split, limit, mean=True):
++        """val / test metrics; mixres: the coarse model's, + fine_<k>, primary = the mean of the
++        two (mean; else the coarse model's: the test row)."""
++        v, c = evaluate(model, sel, task, dl[split], limit)
++        if fine is None:
++            return v, c
++        vf, _ = evaluate(fine, fine_sel, task, dl[split], limit)
++        return {**v, **{f"fine_{k}": x for k, x in vf.items()},
++                "coarse_primary": v["primary"],
++                "primary": (v["primary"] + vf["primary"]) / 2 if mean else v["primary"]}, c
+     print(f"run {name}\n  {json.dumps(cfg.to_dict())}", flush=True)
+ 
+     better = task.meter().higher_is_better
+@@ -197,7 +320,7 @@ def run(cfg: RunConfig) -> dict:
+         if tc.epochs and not len(nets):
+             raise ValueError("train.freeze_model with epochs > 0: the selector has nothing to train")
+     S1 = tc.warmup_epochs if tc.warmup != "none" else 0     # warm-up: epochs [0, S1)
+-    oracle = warmup_selector(cfg) if S1 else None
++    oracle = warmup_selector(cfg, model) if S1 else None
+     stage_attn = lambda e: tc.warmup_attention if e < S1 else cfg.model.attention  # noqa: E731
+ 
+     def make_opt(warm: bool):
+@@ -261,12 +384,26 @@ def run(cfg: RunConfig) -> dict:
+         torch.manual_seed(tc.seed + epoch)
+         tuning = epoch >= freeze_epochs and not tc.freeze_model
+         backbone.requires_grad_(tuning)
++        if tc.freeze_blocks:        # the blocks' attention + MLP stay as loaded (norms train)
++            for blk in backbone.blocks:
++                blk.attn.requires_grad_(False)
++                blk.mlp.requires_grad_(False)
++        if tc.tune_last:            # only the last N blocks + the final norm of the backbone train
++            backbone.requires_grad_(False)
++            for blk in backbone.blocks[-tc.tune_last:]:
++                blk.requires_grad_(tuning)
++            backbone.norm.requires_grad_(tuning)
+         if epoch == freeze_epochs and not tc.init_from:  # (never under head_only)
+             for g in opt.param_groups:
+                 g["lr"] = tc.lr * UNFREEZE_LR_FACTOR
+             print(f"epoch {epoch + 1}: backbone unfrozen, lr -> {tc.lr * UNFREEZE_LR_FACTOR:g}")
+         model.train(not tc.freeze_model)
++        if fine is not None:
++            fine.train()
++            g_mix = torch.Generator().manual_seed(1000 * tc.seed + epoch)
+         backbone.train(tuning)
++        extra_terms = (tc.coarse_loss or tc.fine_loss) and (epoch >= S1 or tc.warmup == "select")
++        t_sum, n_fine = {}, 0
+         nets.train()
+         loss_sum, n, crops, samples = 0.0, 0, 0, 0
+         for i, batch in enumerate(dl["train"]):
+@@ -279,10 +416,21 @@ def run(cfg: RunConfig) -> dict:
+                     raise ValueError("train.freeze_model: the selector gives no training loss")
+                 loss, aux, nc = sel.aux, sel.aux, n_crops(sel.plan)
+             else:
+-                logits, aux, nc = step(model, active, batch)
++                use_fine = fine is not None and torch.rand((), generator=g_mix) < tc.mixres_share
++                n_fine += int(use_fine)
++                if extra_terms:
++                    logits, aux, nc, (out, sel) = step(model, active, batch, parts=True)
++                else:
++                    logits, aux, nc = step(*((fine, fine_sel) if use_fine else (model, active)),
++                                           batch)
+                 loss = loss_fn(logits, target)
+                 if aux is not None:
+                     loss = loss + aux
++                if extra_terms:
++                    terms = stage2_terms(model, out, sel, batch, target, loss_fn, tc)
++                    for k, v in terms.items():
++                        loss = loss + {"coarse": tc.coarse_loss, "fine": tc.fine_loss}[k] * v
++                        t_sum[k] = t_sum.get(k, 0.0) + v.item()
+             opt.zero_grad(set_to_none=True)
+             loss.backward()
+             opt.step()
+@@ -290,16 +438,21 @@ def run(cfg: RunConfig) -> dict:
+             crops, samples = crops + nc, samples + target.shape[0]
+             if i % 100 == 0:
+                 extra = "" if aux is None else f" | selector aux loss {aux.item():.4f}"
++                if extra_terms:
++                    extra += " | " + " ".join(f"{k} {v.item():.4f}" for k, v in terms.items())
+                 q = getattr(active, "last", None)
+                 extra += "" if not q else " | " + " ".join(f"{k} {v:.3f}" for k, v in q.items())
+                 print(f"  step {i}/{len(dl['train'])} loss {loss.item():.4f}{extra}", flush=True)
+         train_s = time.time() - e0
+-        val, _ = evaluate(model, active, task, dl["val"], tc.limit_batches)
++        val, _ = validate(active, "val", tc.limit_batches)
+         sched.step(val["primary"])
+         print(f"epoch {epoch + 1}/{tc.epochs} | {samples / train_s:.1f} samples/s "
+               f"({train_s / 60:.1f} min) | {crops / max(samples, 1):.0f} crops/sample | "
+               f"peak mem {torch.cuda.max_memory_allocated() / 2**30:.1f} GB\n"
+-              f"   train_loss {loss_sum / max(n, 1):.4f} | val {_brief(val)}", flush=True)
++              f"   train_loss {loss_sum / max(n, 1):.4f}"
++              + "".join(f" (of it {k} {v / max(n, 1):.4f})" for k, v in t_sum.items())
++              + (f" ({n_fine}/{n} batches at S{tc.mixres_patch}Tmon)" if fine is not None else "")
++              + f" | val {_brief(val)}", flush=True)
+         if epoch < S1:              # stage 1 picks crops with the label: never the result
+             pass
+         elif best is None or (val["primary"] > best if better else val["primary"] < best):
+@@ -316,7 +469,7 @@ def run(cfg: RunConfig) -> dict:
+         tmp.replace(state_path)
+ 
+     if best_state is None:
+-        best_val, _ = evaluate(model, selector, task, dl["val"], tc.limit_batches)
++        best_val, _ = validate(selector, "val", tc.limit_batches)
+         best, best_epoch = best_val["primary"], tc.epochs
+         best_state = state()
+     model.load_state_dict(best_state["model"])
+@@ -324,7 +477,7 @@ def run(cfg: RunConfig) -> dict:
+     thr = "val" if val_threshold(model, selector, dl["val"], tc.limit_batches) else ""
+     if thr:
+         best_state["selector"] = {k: v.detach().cpu().clone() for k, v in nets.state_dict().items()}
+-    test, test_crops = evaluate(model, selector, task, dl["test"], tc.limit_batches)
++    test, test_crops = validate(selector, "test", tc.limit_batches, mean=False)
+     hours = hours_before + (time.time() - t_start) / 3600
+     cost = measure_compute(model, selector, dl[tc.compute_split], tc.compute_batches)
+     # + the cost over the WHOLE test split (2026-11-13: 4 val batches put fixed monthly runs ~8%
+@@ -348,7 +501,8 @@ def run(cfg: RunConfig) -> dict:
+             raise ValueError("train.eval_percentages: MiSTR runs only")
+         q0 = selector.cfg
+         for b in tc.eval_percentages.split(","):
+-            qs, tx = (float(v) for v in b.split(":"))
++            qv, tv = b.split(":")       # "q:0.5" = this run's own percentage, extra_steps 0.5
++            qs, tx = (q0.percentage if qv == "q" else float(qv)), float(tv)
+             selector.cfg = replace(q0, percentage=qs, extra_steps=tx)
+             thr = "val" if val_threshold(model, selector, dl["val"], tc.limit_batches) else ""
+             t, tcr = evaluate(model, selector, task, dl["test"], tc.limit_batches)
+diff --git a/exp/viz/round1_main.py b/exp/viz/round1_main.py
+index 83cddb0..413ac05 100644
+--- a/exp/viz/round1_main.py
++++ b/exp/viz/round1_main.py
+@@ -2,9 +2,12 @@
+ exp.viz.datasets_tradeoff's paper layout and style, its data functions swapped for ones reading
+ results/<task>/mistr.csv (fixed_* and mistr_* runs; no legacy rows mixed in).
+ 
+-    python -m exp.viz.round1_main  -> figures/round1_main.png
++    python -m exp.viz.round1_main  -> figures/round1_main.png (BioMassters at its newest training:
++        rows_bio_latest; --round1 -> figures/round1_main_r1only.png, round 1 everywhere)
++    python -m exp.viz.round1_main --bio_init  -> figures/round1_main_bio_sim.png (BioMassters: fixed-init MiSTR)
++    python -m exp.viz.round1_main --paper     -> figures/paper/03_MiSTR-result.pdf (= --bio_init, PDF)
+ 
+-A preview (PNG), not the paper PDF: figures/paper/03_MiSTR-result.pdf is left untouched.
++--paper writes the paper PDF (2026-11-15: the main result figure until the init60 swap).
+ Seed 0 so far: means over whatever seeds have landed.
+ """
+ from pathlib import Path
+@@ -103,10 +106,69 @@ def sched_pair(d, task, ps, geo, base=None):
+     return mistr(d, task, ps, geo, base)
+ 
+ 
++BIO_INIT_BASE = r"^fixed_biomassters_S\d+Tsea_ep20_seed0_[0-9a-f]+$"
++
++
++def rows_bio_init(task):
++    """rows(), BioMassters' MiSTR swapped for the fixed-init runs (2026-11-14): each pair's MiSTR
++    initialized from round 1's fixed S{c}Tsea (20 ep) and trained 20 more (`_warm_ep20_`); the
++    fixed curves stay round 1's 20-epoch models. A stand-in (user, 2026-11-15) for the init60
++    round (MiSTR from the 60-ep fixed + 40 ep, logs/launch_bio_init60.sh) until it lands."""
++    d = rows(task)
++    if task != "biomassters":
++        return d
++    full = pd.read_csv("results/biomassters/mistr.csv", low_memory=False).drop_duplicates(
++        "run", keep="last")
++    w = full[full.run.str.match(r"^mistr_biomassters_.*_warm_ep20_seed0_")
++             & full["train.init_from"].fillna("").str.match(BIO_INIT_BASE)]
++    return pd.concat([d[~d.run.str.startswith("mistr_")], with_test_cost(w, task)],
++                     ignore_index=True)
++
++
++def rows_bio_latest(task):
++    """rows(), BioMassters at its newest training (2026-11-15): every fixed model at its most-
++    trained checkpoint (round 1 = 20 ep, +20 continuations = 40 / 60, the init60 controls = 100:
++    seasonal S16-6 100, S4Tsea + monthly 60) and MiSTR = the init60 runs (60-ep fixed S{c}Tsea +
++    40 ep, `_warm_ep40_`) that have landed; pairs not landed yet are left out."""
++    d = rows(task)
++    if task != "biomassters":
++        return d
++    full = pd.read_csv("results/biomassters/mistr.csv", low_memory=False).drop_duplicates(
++        "run", keep="last")
++    if "eval_percentage" in full:
++        full = full[full.eval_percentage.isna()]
++    ep = {r: 20 for r in d.run if r.startswith("fixed_")}
++    fx = full[full.run.str.match(r"^fixed_biomassters_S\d+T(sea|mon)_warm_ep(20|40)_seed0_")]
++    for _ in range(3):                      # (chains: each continuation adds its epochs to its init)
++        for _, r in fx.iterrows():
++            if r["train.init_from"] in ep:
++                ep[r.run] = ep[r["train.init_from"]] + int(r["train.epochs"])
++    fx = with_test_cost(full[full.run.isin(ep)], task).assign(_ep=lambda x: x.run.map(ep))
++    fx = (fx.sort_values("_ep").groupby(["model.coarse_time", "model.coarse_patch"]).tail(1)
++          .drop(columns="_ep"))
++    m = full[full.run.str.match(r"^mistr_biomassters_.*_warm_ep40_seed0_")]
++    return pd.concat([d[~d.run.str.startswith(("fixed_", "mistr_"))], fx,
++                      with_test_cost(m, task)], ignore_index=True)
++
++
+ def main():
+-    dt.rows, dt.fixed, dt.ours, dt.sched_pair = rows, fixed, ours, sched_pair
++    import argparse
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--bio_init", action="store_true",
++                    help="BioMassters MiSTR = fixed-init runs (rows_bio_init)")
++    ap.add_argument("--paper", action="store_true",
++                    help="-> figures/paper/03_MiSTR-result.pdf (implies --bio_init, 2026-11-15)")
++    ap.add_argument("--round1", action="store_true",
++                    help="round 1 only (BioMassters too: 20-ep fixed, MiSTR from OlmoEarth)")
++    a = ap.parse_args()
++    bio = a.bio_init or a.paper
++    dt.rows = rows_bio_init if bio else rows if a.round1 else rows_bio_latest
++    dt.fixed, dt.ours, dt.sched_pair = fixed, ours, sched_pair
+     dt.XT = "-xhr"     # (the paper's layout: one colour per resolution pair, no controls)
+-    dt.draw_paper("seg", out="figures/round1_main.png")
++    out = ("figures/paper/03_MiSTR-result.pdf" if a.paper
++           else "figures/round1_main_bio_sim.png" if bio
++           else "figures/round1_main_r1only.png" if a.round1 else "figures/round1_main.png")
++    dt.draw_paper("seg", out=out)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/manyup/mistr/config.py b/manyup/mistr/config.py
+index 144929e..e1908ae 100644
+--- a/manyup/mistr/config.py
++++ b/manyup/mistr/config.py
+@@ -25,7 +25,7 @@ ENCODER_ATTN = {"one_way": "cross_hr", "fine_reads_coarse": "cross", "joint": "j
+ WHERE = ("uncertainty", "random", "grid", "oracle")
+ WHEN = ("attention", "entropy", "oracle", "random", "all", "attention2", "disagree", "anchor",
+         "jattn", "jent", "jpair")
+-WARMUP = ("none", "oracle", "random")
++WARMUP = ("none", "oracle", "random", "select")
+ 
+ 
+ @dataclass
+@@ -65,6 +65,9 @@ class SelectConfig:
+     # model for several budgets
+     percentage_choices: str = ""
+     extra_steps_choices: str = ""
++    # which step an extra pair adds to a picked window: the next most attended (attention) or the
++    # one whose own coarse map disagrees most with the top step's (disagree: the anchor pick)
++    extra_pick: str = "attention"
+     # where uncertainty: never pick a window with < half of its pixels holding S2 input (raw 0 in
+     # every band in every valid month: YieldSAT outside the field polygon / tile padding); those
+     # windows rank below every other in the threshold, so the budget moves to windows with data
+@@ -83,6 +86,9 @@ class BaselineConfig:
+     r: str = "0.25,0.085,0.043"     # tldr: tokens merged per block, shares of the input tokens
+     keep: float = 0.5           # apt: share of coarse cells kept coarse (results/<task>/apt.json)
+     scorer: str = "entropy"     # apt: entropy | laplacian (upstream's two patch scorers)
++    out_px: int = 1             # upsample features: the output cell side in px. 1: per pixel (both
++    #                             papers); o > 1: upsampled to a (P/o)^2 grid, a head writes o x o px
++    #                             per cell (MiSTR-like; init = the fixed head's map pooled to o x o)
+ 
+ 
+ @dataclass
+@@ -92,18 +98,44 @@ class TrainConfig:
+     batch_size: int | None = None      # None: the task's batch size
+     seed: int = 0
+     init_from: str = ""                # checkpoints/<name>.pt to start from (warm start)
++    # init_mix: a second checkpoint blended into init_from's weights, every tensor whose shape
++    # matches: (1 - w) init_from + w init_mix (w = init_mix_weight); tensors of another shape
++    # (the head of a fixed model at another patch size) stay init_from's. w 0.5: a model soup
++    # of fixed S<c>Tsea + S<f>Tmon; w 1: the S<f>Tmon backbone under the S<c>Tsea head
++    init_mix: str = ""
++    init_mix_weight: float = 0.5
++    # MiSTR stage 2 (after the warm-up, or every epoch of a warm start): + coarse_loss x the
++    # task loss of the coarse tokens' prediction alone (every pixel) + fine_loss x that of the
++    # crops' alone (the readout without season tokens, the pixels the crops cover)
++    coarse_loss: float = 0.0
++    fine_loss: float = 0.0
++    # fixed runs: each training batch is, with probability mixres_share, run at S<mixres_patch>
++    # Tmon (monthly tokens) instead of the run's own S<c>Tsea, the same weights (head at c px,
++    # area-pooled for the finer tokens, as MiSTR reads its crops); val / best epoch = the mean
++    # of the two primaries; checkpoint = the S<c>Tsea model (MiSTR init_from)
++    mixres_patch: int = 0
++    mixres_share: float = 0.5
+     # warm-up: the first warmup_epochs train with warmup_windows windows of each sample picked by
+     # the label oracle (or at random), every present month, attention warmup_attention; then the
+     # selector, the optimizer restarted (backbone at lr x 0.1), the best val epoch from after
+-    warmup: str = "none"               # none | oracle | random
++    warmup: str = "none"               # none | oracle | random | select
++    # (select, 2026-11-15: the run's own selector with where = label oracle, at select.percentage,
++    # when as configured (attention: one season), attention warmup_attention; warmup_windows 0)
+     warmup_epochs: int = 0
+     warmup_windows: int = 0
+     warmup_attention: str = "joint"
+     head_only: bool = False            # backbone frozen (a linear probe: upsampler baselines)
++    # freeze_blocks (2026-11-15): the transformer blocks' attention + MLP weights stay as loaded;
++    # embedders, LayerNorms, projection, head and decoder attention train (tag _fzb)
++    freeze_blocks: bool = False
++    # tune_last (2026-11-15): only the last N transformer blocks + the final norm of the backbone
++    # train (embedders and earlier blocks stay as loaded; backward stops at block n - N); 0 = all
++    tune_last: int = 0
+     freeze_model: bool = False         # the model stays as loaded (training-free baselines)
+     compute_split: str = "val"         # the split GMACs are traced on
+     eval_percentages: str = ""         # after training, also test at each "q:extra" of this
+-    #                                    comma list (thresholds refit on val), one row each
++    #                                    comma list (thresholds refit on val), one row each;
++    #                                    q = the run's own percentage ("q:0.5,q:1")
+     gpu_data: bool = True              # composite on the GPU (manyup.mistr.data)
+     num_workers: int = 8
+     max_hours: float | None = None     # stop before an epoch that would end past this; resume
+@@ -142,11 +174,13 @@ class RunConfig:
+         T = {"season": "sea", "month": "mon"}[m.coarse_time]
+         coarse = f"S{m.coarse_patch}T{T}"
+         if self.fixed:
+-            tag = f"fixed_{self.task}_{coarse}"
++            tag = f"fixed_{self.task}_{coarse}" + (
++                f"+S{t.mixres_patch}Tmon-mix{t.mixres_share:g}" if t.mixres_patch else "")
+         elif self.baseline is not None:
+             b = self.baseline
+             tag = (f"{b.method}_{self.task}_S{m.coarse_patch}T{b.tokens[:3]}"
+                    + {"upsample": f"-{b.upsampler}" + ("-pred" if b.space == "predictions" else "")
++                      + (f"-o{b.out_px}" if b.out_px != 1 else "")
+                       + ("-lp" if t.head_only else ""),
+                       "tldr": f"-r{b.r}" + ("-ft" if t.epochs else ""),
+                       "apt": f"-w{m.window_px}-keep{b.keep:g}"
+@@ -158,16 +192,20 @@ class RunConfig:
+                    + (f"_x{s.extra_steps:g}" if s.extra_steps else "")
+                    + (f"_qset{s.percentage_choices.replace(',', '-')}" if s.percentage_choices else "")
+                    + (f"_xset{s.extra_steps_choices.replace(',', '-')}" if s.extra_steps_choices else "")
++                   + ("_xdis" if s.extra_pick == "disagree" else "")
+                    + (f"_where-{s.where}" if s.where != "uncertainty" else "")
+                    + ("_inmask" if s.input_mask else "")
+                    + (f"_when-{s.when}" if s.when != "attention" else "")
+                    + (f"_w{t.warmup}{t.warmup_epochs}" if t.warmup != "none" else "")
+-                   + (f"_{m.attention}" if m.attention != "one_way" else ""))
++                   + (f"_{m.attention}" if m.attention != "one_way" else "")
++                   + (f"_lc{t.coarse_loss:g}" if t.coarse_loss else "")
++                   + (f"_lf{t.fine_loss:g}" if t.fine_loss else ""))
+         tag += ("" if m.coarse_head else "_head16") + ("_prior" if m.months_prior else "") \
+             + ("_type" if m.type_embedding else "") \
+             + (f"_{m.backbone}" if m.backbone != "tiny" else "") \
+-            + ("_warm" if t.init_from else "")
+-        return f"{tag}_ep{t.epochs}_seed{t.seed}_{h}"
++            + ("_warm" if t.init_from else "") \
++            + (f"_mix{t.init_mix_weight:g}" if t.init_mix else "")
++        return f"{tag}{'_fzb' if t.freeze_blocks else ''}{f'_tl{t.tune_last}' if t.tune_last else ''}_ep{t.epochs}_seed{t.seed}_{h}"
+ 
+     def check(self, task_kind: str):
+         """Raise on a composition that cannot run."""
+@@ -178,6 +216,15 @@ class RunConfig:
+             raise ValueError(f"model.coarse_patch {m.coarse_patch}: 16, 14, 12, 10, 8, 6, 4 or 2")
+         if t.warmup not in WARMUP or t.warmup_attention not in ATTENTION:
+             raise ValueError(f"train.warmup {t.warmup!r} / warmup_attention {t.warmup_attention!r}")
++        if t.init_mix and (not t.init_from or not 0 < t.init_mix_weight <= 1):
++            raise ValueError("train.init_mix: with train.init_from, init_mix_weight in (0, 1]")
++        if t.mixres_patch and not (self.fixed and m.coarse_time == "season"
++                                   and t.mixres_patch < m.coarse_patch
++                                   and 0 < t.mixres_share < 1):
++            raise ValueError("train.mixres_patch: fixed S<c>Tsea runs, finer than c, share in (0, 1)")
++        if (t.coarse_loss or t.fine_loss) and (self.fixed or self.baseline is not None
++                                               or t.coarse_loss < 0 or t.fine_loss < 0):
++            raise ValueError("train.coarse_loss / fine_loss: MiSTR runs, >= 0")
+         if self.fixed:
+             if self.baseline is not None or t.warmup != "none" or t.freeze_model:
+                 raise ValueError("fixed: no baseline, warm-up or frozen model")
+@@ -192,6 +239,8 @@ class RunConfig:
+                     or b.upsampler not in ("bilinear", "anyup", "upa")
+                     or b.space not in ("features", "predictions")
+                     or (b.space == "predictions" and b.upsampler == "anyup")
++                    or (b.out_px != 1 and (b.method != "upsample" or b.space != "features"
++                                           or b.upsampler == "upa"))
+                     or m.attention != "joint"):
+                 raise ValueError(f"baseline {b}: attention joint")
+             if not t.init_from:
+@@ -214,6 +263,8 @@ class RunConfig:
+             raise ValueError("select.when entropy: classification tasks only")
+         if (s.extra_steps or s.extra_steps_choices) and s.when != "attention":
+             raise ValueError("select.extra_steps / extra_steps_choices: with when attention")
++        if s.extra_pick not in ("attention", "disagree"):
++            raise ValueError(f"select.extra_pick {s.extra_pick!r}: attention | disagree")
+         qset = [float(v) for v in s.percentage_choices.split(",") if v]
+         xset = [float(v) for v in s.extra_steps_choices.split(",") if v]
+         if (not 0 < s.percentage <= 1 or s.extra_steps < 0 or not all(0 < v <= 1 for v in qset)
+@@ -224,11 +275,16 @@ class RunConfig:
+         if self.fine_patch >= m.coarse_patch:
+             raise ValueError("the fine tokens must be finer than model.coarse_patch")
+         if (t.warmup != "none") != (t.warmup_epochs > 0) or (t.warmup != "none" and not (
+-                t.warmup_epochs < t.epochs and t.warmup_windows > 0 and not t.init_from)):
+-            raise ValueError("train.warmup: warmup_epochs in (0, epochs), warmup_windows > 0, "
+-                             "no init_from")
++                t.warmup_epochs < t.epochs and (t.warmup_windows > 0) != (t.warmup == "select")
++                and not t.init_from)):
++            raise ValueError("train.warmup: warmup_epochs in (0, epochs), warmup_windows > 0 "
++                             "(0 for select), no init_from")
+         if t.freeze_model:
+             raise ValueError("train.freeze_model: baselines only")
++        if t.freeze_blocks and (t.head_only or t.freeze_model):
++            raise ValueError("train.freeze_blocks: not with head_only / freeze_model")
++        if t.tune_last and (t.head_only or t.freeze_model or t.freeze_blocks):
++            raise ValueError("train.tune_last: not with head_only / freeze_model / freeze_blocks")
+ 
+ 
+ def _off_default(d: dict, dflt: dict, pre: str = "") -> dict:
+diff --git a/manyup/mistr/model.py b/manyup/mistr/model.py
+index f7ef5cf..a8f93b9 100644
+--- a/manyup/mistr/model.py
++++ b/manyup/mistr/model.py
+@@ -50,7 +50,10 @@ class CoarsePassOutput(MixedPassOutput):
+ class MiSTR(nn.Module):
+     new_modules: tuple[str, ...] = ()     # state keys load_legacy may not find (a baseline's own)
+ 
+-    def __init__(self, task: Task, cfg: ModelConfig, pretrained: bool = True):
++    def __init__(self, task: Task, cfg: ModelConfig, pretrained: bool = True,
++                 head_px: int | None = None):
++        """head_px: the head's map side, overriding the config's (train.mixres_patch: the fine
++        fixed pass shares the coarse model's head)."""
+         super().__init__()
+         if task.per_step:
+             raise ValueError("per-step tasks: archived with EuroMineNet (git tag pre-mistr-cleanup)")
+@@ -73,7 +76,8 @@ class MiSTR(nn.Module):
+         D = encoder.embedding_size
+         # the head writes a head_px x head_px map per token: 16, or a ps32 token's own 32
+         # (coarse_head: the season token's own patch)
+-        self.head_px = cfg.coarse_patch if cfg.coarse_head else max(LR_PS, cfg.coarse_patch)
++        self.head_px = head_px or (cfg.coarse_patch if cfg.coarse_head
++                                   else max(LR_PS, cfg.coarse_patch))
+         self.head = Pa2PxHead(task.reduction, D, task.num_outputs, self.head_px)
+         # ps6 seasons cover the tile padded to 66 px (OneWayEncoder.embed): the readout works on
+         # 2 px cells of that frame, crops placed lo px in, the map cropped back to the tile

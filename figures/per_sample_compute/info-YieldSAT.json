@@ -1,0 +1,127 @@
+{
+ "run": "mistr_yieldsat_raw_S8Tsea+S4Tmon_q50_woracle50_ep100_seed0_acff4ce6",
+ "tokens_per_crop": 3.0000000000000004,
+ "mean_tokens": 1051.520814061055,
+ "samples": [
+  {
+   "bin": 50,
+   "index": 568,
+   "tile": "Brazil_DUP2_farm5_field277_wheat_2018@r62c-12",
+   "crops": 25,
+   "crops_recomputed": 25,
+   "hr_tokens": 75.00000000000001,
+   "labelled": 0.718,
+   "quantile": 0.036
+  },
+  {
+   "bin": 50,
+   "index": 606,
+   "tile": "Brazil_DUP2_farm6_field346_soybean_2019@r50c103",
+   "crops": 30,
+   "crops_recomputed": 31,
+   "hr_tokens": 90.00000000000001,
+   "labelled": 0.853,
+   "quantile": 0.043
+  },
+  {
+   "bin": 50,
+   "index": 1045,
+   "tile": "Uruguay_DUP4_farm7_field217_soybean_2018@r43c-19",
+   "crops": 31,
+   "crops_recomputed": 31,
+   "hr_tokens": 93.00000000000001,
+   "labelled": 0.705,
+   "quantile": 0.044
+  },
+  {
+   "bin": 750,
+   "index": 825,
+   "tile": "Uruguay_DUP4_farm10_field317_soybean_2019@r127c62",
+   "crops": 234,
+   "crops_recomputed": 235,
+   "hr_tokens": 702.0000000000001,
+   "labelled": 0.707,
+   "quantile": 0.436
+  },
+  {
+   "bin": 750,
+   "index": 93,
+   "tile": "Argentina_DUP1_farm25_field247_soybean_2023@r-16c-1",
+   "crops": 242,
+   "crops_recomputed": 240,
+   "hr_tokens": 726.0000000000001,
+   "labelled": 0.72,
+   "quantile": 0.446
+  },
+  {
+   "bin": 750,
+   "index": 917,
+   "tile": "Uruguay_DUP4_farm10_field504_soybean_2022@r-8c126",
+   "crops": 260,
+   "crops_recomputed": 263,
+   "hr_tokens": 780.0000000000001,
+   "labelled": 0.712,
+   "quantile": 0.466
+  },
+  {
+   "bin": 1500,
+   "index": 291,
+   "tile": "Argentina_DUP1_farm51_field675_wheat_2021@r168c99",
+   "crops": 512,
+   "crops_recomputed": 512,
+   "hr_tokens": 1536.0000000000002,
+   "labelled": 0.812,
+   "quantile": 0.696
+  },
+  {
+   "bin": 1500,
+   "index": 288,
+   "tile": "Argentina_DUP1_farm51_field675_wheat_2021@r104c99",
+   "crops": 512,
+   "crops_recomputed": 512,
+   "hr_tokens": 1536.0000000000002,
+   "labelled": 0.809,
+   "quantile": 0.696
+  },
+  {
+   "bin": 1500,
+   "index": 545,
+   "tile": "Brazil_DUP2_farm5_field261_corn_2023@r62c-11",
+   "crops": 516,
+   "crops_recomputed": 516,
+   "hr_tokens": 1548.0000000000002,
+   "labelled": 0.758,
+   "quantile": 0.711
+  },
+  {
+   "bin": 2250,
+   "index": 796,
+   "tile": "Germany_DUP3_farm4_field242_rapeseed_2018@r-6c62",
+   "crops": 753,
+   "crops_recomputed": 753,
+   "hr_tokens": 2259.0000000000005,
+   "labelled": 0.724,
+   "quantile": 0.876
+  },
+  {
+   "bin": 2250,
+   "index": 556,
+   "tile": "Brazil_DUP2_farm5_field274_soybean_2020@r-19c57",
+   "crops": 759,
+   "crops_recomputed": 759,
+   "hr_tokens": 2277.0000000000005,
+   "labelled": 0.753,
+   "quantile": 0.884
+  },
+  {
+   "bin": 2250,
+   "index": 560,
+   "tile": "Brazil_DUP2_farm5_field275_corn_2019@r-29c38",
+   "crops": 760,
+   "crops_recomputed": 760,
+   "hr_tokens": 2280.0000000000005,
+   "labelled": 0.7,
+   "quantile": 0.889
+  }
+ ]
+}

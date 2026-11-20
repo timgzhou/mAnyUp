@@ -7,6 +7,7 @@
 #   pred       the fixed model's prediction upsampled, training-free: bilinear, Upsample Anything
 #   anyup_lr   AnyUp fine-tuned, the lr sweep (S$SWEEP_P only; FT_LRS)
 #   anyup_ft   AnyUp, the backbone fine-tuned through it (warm lr x 0.1), every P at ANYUP_LR
+#              (OUT_PX=o: output on o x o px cells, baseline.out_px)
 #   upa        Upsample Anything, test-time: bilinear's best head, kernels fit per test frame;
 #              waits on this call's bilinear runs (ARMS=upa alone: on none)
 #   upa_pred   pred's Upsample Anything through the same sharded eval, test only: needs a
@@ -34,8 +35,9 @@ export EMAIL=
 EXC=kn159,kn153,kn117,kn104,kn101,kn001,kn161,kn112,kn140,kn088,kn010,kn029,kn131   # kn131: no libmpi, torch import fails (7556082)
 sub() {   # sub <job name> <dependency or ""> <module> <args...> -> prints the job id
   local name=$1 dep=$2; shift 2
+  local mem=""; [[ "$name" == *_yieldsat_raw_* ]] && mem=128G     # (as main_result.sh)
   local cmd=(sbatch --parsable -J "$name" --time=3:00:00 --cpus-per-task=8 --exclude=$EXC
-             ${dep:+--dependency=$dep} scripts/slurm/run.sh "$@")
+             ${mem:+--mem=$mem} ${dep:+--dependency=$dep} scripts/slurm/run.sh "$@")
   if [ -n "${DRY:-}" ]; then echo "${cmd[*]}" >&2; echo "DRY$RANDOM"; else "${cmd[@]}"; fi
 }
 # throttle: chain k's first link also waits for chain k - SLOTS's last link (LASTS: a file, as
@@ -93,6 +95,7 @@ for T in ${TASKS:-pastis biomassters}; do
   case $T in
     pastis)      E=50; LINKS=2; DPS="16 14 12 10 8";   SHARDS=1 ;;
     biomassters) E=10; LINKS=3; DPS="16 14 12 10 8 6"; SHARDS=4 ;;
+    yieldsat_raw) E=50; LINKS=2; DPS="16 12 8";        SHARDS=1 ;;
   esac
   C=(task=$T ${BASE[*]} train.epochs=$E)
   dep=""
@@ -117,9 +120,10 @@ for T in ${TASKS:-pastis biomassters}; do
         if [ $arm = anyup_lr ]; then [ "$P" = "$SWEEP_P" ] || continue; LRL=${FT_LRS:-3e-3 1e-3 3e-4}
         else LRL=${ANYUP_LR:?ARMS anyup_ft: set ANYUP_LR (exp.baselines.best_lr)}; fi
         for LR in $LRL; do
-          chain "anyft_${T}_p${P}_lr${LR}${BS:+_b$BS}_s$SEED" ${FT_LINKS:-$LINKS} "" "${C[@]}" model.coarse_patch=$P \
+          chain "anyft_${T}_p${P}${OUT_PX:+_o$OUT_PX}_lr${LR}${BS:+_b$BS}_s$SEED" ${FT_LINKS:-$LINKS} "" "${C[@]}" model.coarse_patch=$P \
             train.init_from=$(fixed $T seasons $P $SEED) train.seed=$SEED train.batch_size=${BS:-8} train.lr=$LR \
-            baseline.method=upsample baseline.tokens=seasons baseline.upsampler=anyup >/dev/null
+            baseline.method=upsample baseline.tokens=seasons baseline.upsampler=anyup \
+            ${OUT_PX:+baseline.out_px=$OUT_PX} >/dev/null
         done
       done
       if [[ " $ARMS " == *" pred "* ]]; then for U in ${PRED_UPSAMPLERS:-bilinear upa}; do

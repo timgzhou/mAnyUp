@@ -1,0 +1,17 @@
+{"name": "mbw_entropy_s0", "head": "water", "seed": 0, "sel": "entropy", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5521, "val_lr": 0.546, "test": 0.5362, "test_lr": 0.5267, "crops": 32.0}
+{"name": "mbw_random_s0", "head": "water", "seed": 0, "sel": "random", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5476, "val_lr": 0.5463, "test": 0.5351, "test_lr": 0.5327, "crops": 32.0}
+{"name": "mbw_var_s0", "head": "water", "seed": 0, "sel": "var", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5477, "val_lr": 0.5459, "test": 0.5318, "test_lr": 0.5268, "crops": 32.0}
+{"name": "mbw_wunc_s0", "head": "water", "seed": 0, "sel": "wunc", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.551, "val_lr": 0.5463, "test": 0.5351, "test_lr": 0.525, "crops": 32.0}
+{"name": "mbw_featdiff_s0", "head": "water", "seed": 0, "sel": "featdiff", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5462, "val_lr": 0.5454, "test": 0.53, "test_lr": 0.5281, "crops": 32.0}
+{"name": "mbw_dbdrop_s0", "head": "water", "seed": 0, "sel": "dbdrop", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5497, "val_lr": 0.5475, "test": 0.5317, "test_lr": 0.5253, "crops": 32.0}
+{"name": "mbw_oracle_s0", "head": "water", "seed": 0, "sel": "oracle", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.6471, "val_lr": 0.5352, "test": 0.6508, "test_lr": 0.527, "crops": 32.0}
+{"name": "mbw_entropy_s1", "head": "water", "seed": 1, "sel": "entropy", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5398, "val_lr": 0.5328, "test": 0.5403, "test_lr": 0.5287, "crops": 32.0}
+{"name": "mbw_random_s1", "head": "water", "seed": 1, "sel": "random", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5324, "val_lr": 0.5318, "test": 0.5436, "test_lr": 0.5414, "crops": 32.0}
+{"name": "mbw_var_s1", "head": "water", "seed": 1, "sel": "var", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.533, "val_lr": 0.5303, "test": 0.5391, "test_lr": 0.5341, "crops": 32.0}
+{"name": "mbw_wunc_s1", "head": "water", "seed": 1, "sel": "wunc", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5346, "val_lr": 0.5299, "test": 0.5403, "test_lr": 0.528, "crops": 32.0}
+{"name": "mbw_featdiff_s1", "head": "water", "seed": 1, "sel": "featdiff", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5326, "val_lr": 0.5315, "test": 0.5396, "test_lr": 0.5357, "crops": 32.0}
+{"name": "mbw_dbdrop_s1", "head": "water", "seed": 1, "sel": "dbdrop", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5358, "val_lr": 0.5325, "test": 0.5388, "test_lr": 0.5327, "crops": 32.0}
+{"name": "mbw_oracle_s1", "head": "water", "seed": 1, "sel": "oracle", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.6359, "val_lr": 0.5289, "test": 0.6489, "test_lr": 0.5246, "crops": 32.0}
+{"name": "insp_entropy", "head": "water", "seed": 0, "sel": "entropy", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5533, "val_lr": 0.5481, "test": 0.5369, "test_lr": 0.5275, "crops": 32.0}
+{"name": "insp_random", "head": "water", "seed": 0, "sel": "random", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.5474, "val_lr": 0.5462, "test": 0.5351, "test_lr": 0.5327, "crops": 32.0}
+{"name": "insp_oracle", "head": "water", "seed": 0, "sel": "oracle", "q": 0.25, "crop": 8, "lr_ps": 16, "val": 0.6438, "val_lr": 0.5359, "test": 0.6535, "test_lr": 0.532, "crops": 32.0}

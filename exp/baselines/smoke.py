@@ -23,6 +23,7 @@ ARMS = {
     "lp_anyup_mon": "baseline.method=upsample baseline.tokens=months baseline.upsampler=anyup train.head_only=1",
     "lp_upa_sea": "baseline.method=upsample baseline.tokens=seasons baseline.upsampler=upa train.head_only=1",
     "ft_anyup_sea": "baseline.method=upsample baseline.tokens=seasons baseline.upsampler=anyup",
+    "ft_anyup_o4": "baseline.method=upsample baseline.tokens=seasons baseline.upsampler=anyup baseline.out_px=4",
     "pred_bilinear": "baseline.method=upsample baseline.upsampler=bilinear baseline.space=predictions train.epochs=0 train.freeze_model=1",
     "pred_upa": "baseline.method=upsample baseline.upsampler=upa baseline.space=predictions train.epochs=0 train.freeze_model=1",
     "tldr_mon": "baseline.method=tldr baseline.tokens=months train.epochs=0 train.freeze_model=1",

@@ -43,22 +43,24 @@ KS = (8, 12, 16, 20, 24)
 KS_MAIN = (12, 16, 20, 24)      # 01: event at pass 8 left out (2 kept passes of history for a missed stride phase);
                                 #     every position, pass 8 included, in 02
 # fixed-res families: stride -> (line, marker, filled, legend label); every pass as the main figure's monthly
-FAM = {1: ("-", "D", True, "every pass")}      # sparse passes (every 2nd / 4th, random phase) not drawn: MiSTR
+FAM = {1: ("-", "D", True, "every timestep")}      # sparse passes (every 2nd / 4th, random phase) not drawn: MiSTR
                                                  # could run on them too (not evaluated); rows stay in the results
-SPARSE = {2: ("--", "s", False, "every 2nd pass (random phase)"), 4: (":", "o", False, "every 4th pass (random phase)")}
+SPARSE = {2: ("--", "s", False, "every 2nd timestep (random phase)"), 4: (":", "o", False, "every 4th timestep (random phase)")}
+MISTR = "_qr"   # "_qr_or": the 14+14 oracle-warm-up MiSTR from OlmoEarth (2026-11-20, pairs 128c32 + 64c16 only)
+FIXED = ""                       # "cont": fixed points = the 28-epoch (+8) fixed models, training-matched to MiSTR
 ROUND = "O"                      # O (2026-11-13: train-only 4-week gap, no ignore, CutMix 10-40 %, q = share of the
                                  # whole series) or N; `round=N` on the command line
 ROUNDS = {"N": dict(prefix="trkN_", q_max=0.32, cost=("tiletrack_N_prefix_flops", "tiletrack_N_prefix_flops_highq"),
-                    q_text="q 4-32 % of 4 passes"),
+                    q_text="q 4-32 % of 4 timesteps"),
           "O": dict(prefix="trkO_", q_max=0.08, cost=("tiletrack_O_prefix_flops",), q_text="q 1-8 % of the series")}
 Q_TRAIN_MAX = 0.32               # budget-range training drew q from 4-32 %; only those budgets are drawn (set per round)
                                  # (q .5-2 rows exist in trackN_rescore.jsonl: not used)
 GAINS = [(64, (128, 32)), (32, (64, 16))]   # fixed S_L -> MiSTR pair: compute saving at matched performance
-X_LABEL = "GMACs to predict the event pass (causal prefix, log)"
+X_LABEL = "GMACs to predict the event timestep (causal prefix, log)"
 
 
-def _score(t, met):
-    return t["miou"] if met == "miou" else t["biou_cls"][2]
+def _score(t, met):     # x 100: the paper reports IoUs in 0-100 (2026-11-16)
+    return 100 * (t["miou"] if met == "miou" else t["biou_cls"][2])
 
 
 def load():
@@ -84,11 +86,16 @@ def load():
         n = r["name"][len(cfg["prefix"]):]
         if r.get("n"):                                # smoke-test subsets
             continue
+        if r["q"] == 0 and r["stride"] == 1 and n.endswith("_cont") != (FIXED == "cont"):
+            continue                                  # fixed=cont: the +8-epoch fixed models (training-matched to MiSTR,
+                                                      # appendix, 2026-11-19); default: the 20-epoch ones (main Fig 05)
+        if r.get("seed", 0) != 0:                     # S32 seeds 1/2 (matched-budget check): every plotted point is
+            continue                                  # seed 0, so no mixed-seed fixed point
         if r["stride"] > 1:
             key = ("strided", r["lr_ps"], r["stride"], 0.0)
         elif r["q"] == 0:
             key = ("fixed", r["lr_ps"], 0, 0.0)
-        elif n.endswith("_qr") and r.get("trunc") and r["q"] <= Q_TRAIN_MAX:   # training budgets only
+        elif n.endswith(MISTR) and r.get("trunc") and r["q"] <= Q_TRAIN_MAX:   # training budgets only
             key = ("range", r["lr_ps"], r["crop"], round(r["q"], 4))
         else:
             continue                                 # dedicated-budget MiSTR / un-cut MiSTR rows: not drawn
@@ -185,14 +192,14 @@ def gains(ax, ser, met, fs=7):
               f"{g0 / g1:.1f}x less")
 
 
-def legend(fig, axes):
+def legend(fig, axes, ncol=2):
     """As the main datasets figure: "MiSTR (ours)" (one colour per resolution pair) and "fixed-res baselines"
     side by side, centred under the panels."""
     from matplotlib.transforms import Bbox
     star = dict(marker="*", ls="none", ms=8, mew=0)
     h = [Line2D([], [], color=COLOR[k], **star) for k in COMBOS]
     lab = [f"$S_{{{L}}}$ & $S_{{{C}}}$" for L, C in COMBOS]
-    leg = fig.legend(h, lab, loc="lower left", borderaxespad=0, ncol=2, frameon=False, fontsize=8,
+    leg = fig.legend(h, lab, loc="lower left", borderaxespad=0, ncol=ncol, frameon=False, fontsize=8,
                      title=f"★ MiSTR (ours), {ROUNDS[ROUND]['q_text']}", title_fontproperties={"weight": "bold", "size": 8.5},
                      alignment="left", handlelength=1.2, columnspacing=1.2)
     fig.add_artist(leg)
@@ -234,28 +241,31 @@ def tradeoff():
 
 def tradeoff_col():
     """One-column version of tradeoff (paper 05_GEOID: a single-column figure): the two panels stacked, one shared x
-    axis, one combined legend below. -> figures/paper/05_GEOID.pdf"""
+    axis, legend on the right (MiSTR pairs top, fixed baseline bottom). -> figures/paper/05_GEOID.pdf"""
     def pick(d):
         if not all(k in d for k in KS_MAIN):
             return None
         return {m: float(np.mean([d[k][m] for k in KS_MAIN])) for m in ("miou", "fbiou", "gmac")}
     ser = series(load(), pick)
-    fig, axes = plt.subplots(2, 1, figsize=(3.3, 4.9), sharex=True)
+    fig, axes = plt.subplots(2, 1, figsize=(3.3, 3.0), sharex=True)
     for ax, (met, lab) in zip(axes, METRICS):
         style(ax)
         panel(ax, ser, met)
-        gains(ax, ser, met, fs=6.5)
-        ax.set_ylabel(f"{lab} " + r"$\uparrow$", fontsize=8.5)
-    axes[-1].set_xlabel(X_LABEL, fontsize=8)
-    star = dict(marker="*", ls="none", ms=8, mew=0)
+        gains(ax, ser, met, fs=6)
+        ax.text(0.02, 0.98, f"{lab} " + r"$\uparrow$", transform=ax.transAxes, ha="left", va="top", fontsize=7.5)
+    axes[-1].set_xlabel("GMACs / flood series (log scale)", fontsize=7)
+    star = dict(marker="*", ls="none", ms=7, mew=0)
     h = [Line2D([], [], color=COLOR[k], **star) for k in COMBOS]
     lab = [f"$S_{{{L}}}$ & $S_{{{C}}}$" for L, C in COMBOS]
-    h.append(Line2D([], [], color=INK, marker="D", ms=4, lw=1.0, alpha=0.75))
-    lab.append("fixed resolution")
-    fig.legend(h, lab, loc="lower center", ncol=3, frameon=False, fontsize=7.5, handlelength=1.3,
-               columnspacing=0.9, title=f"\u2605 MiSTR (ours), {ROUNDS[ROUND]['q_text']}",
-               title_fontproperties={"weight": "bold", "size": 7.5}, bbox_to_anchor=(0.5, -0.01))
-    fig.subplots_adjust(left=0.17, right=0.98, top=0.99, bottom=0.25, hspace=0.08)
+    fig.legend(h, lab, loc="upper left", ncol=1, frameon=False, fontsize=7, handlelength=1.0,
+                     handletextpad=0.4, title="\u2605 MiSTR",
+                     title_fontproperties={"weight": "bold", "size": 7}, alignment="left",
+                     bbox_to_anchor=(0.75, 0.97))
+    fig.legend([Line2D([], [], color=INK, marker="D", ms=3.5, lw=1.0, alpha=0.75)], ["fixed res."],
+               loc="upper left", frameon=False, fontsize=7, handlelength=1.6, handletextpad=0.4,
+               title="baseline", title_fontproperties={"weight": "bold", "size": 7}, alignment="left",
+               bbox_to_anchor=(0.75, 0.50))
+    fig.subplots_adjust(left=0.10, right=0.74, top=0.99, bottom=0.14, hspace=0.10)
     path = Path("figures/paper/05_GEOID.pdf")
     fig.savefig(path, bbox_inches="tight", pad_inches=0.02)
     print(path)
@@ -277,25 +287,27 @@ def history_days():
 
 
 def per_position():
+    """Columns = event position (history length), rows = metric: wide and short, to sit at text width."""
     acc = load()
     hist = history_days()
-    fig, axes = plt.subplots(len(KS), 2, figsize=(6.875, 1.75 * len(KS) + 0.9), sharex=True, sharey="col")
+    fig, axes = plt.subplots(2, len(KS), figsize=(6.875, 3.8), sharex="col", sharey="row")
     for i, k in enumerate(KS):
         ser = series(acc, lambda d, k=k: d.get(k))
         for j, (met, lab) in enumerate(METRICS):
-            ax = axes[i, j]
+            ax = axes[j, i]
             style(ax)
             panel(ax, ser, met)
             gains(ax, ser, met, fs=5.5)
-            if i == 0:
-                ax.set_title(f"{lab} " + r"$\uparrow$", fontsize=9, loc="left")
+            ax.tick_params(labelsize=7)
+            ax.xaxis.set_minor_formatter(plt.NullFormatter())
             if j == 0:
-                ax.set_ylabel(f"event at pass {k}\n({hist[k]:.0f} d history)", fontsize=8)
-            if i == len(KS) - 1:
-                ax.set_xlabel(X_LABEL, fontsize=8.5)
-    fig.tight_layout(rect=(0, 0.09, 1, 1), h_pad=0.5)
-    legend(fig, axes)
-    path = "02_tracking_vs_GMAC_per_event_position.pdf"
+                ax.set_title(f"event at timestep {k}\n({hist[k]:.0f} d history)", fontsize=8)
+            if i == 0:
+                ax.set_ylabel(f"{lab} " + r"$\uparrow$", fontsize=8.5)
+    fig.tight_layout(rect=(0, 0.15, 1, 1), h_pad=0.4, w_pad=0.3)
+    fig.supxlabel(X_LABEL, fontsize=8.5, y=0.12, va="bottom")
+    legend(fig, axes, ncol=4)
+    path = "02_tracking_vs_GMAC_per_event_position" + ("_matched" if FIXED == "cont" else "") + ("_or" if MISTR == "_qr_or" else "") + ".pdf"
     fig.savefig(OUT / path, bbox_inches="tight", pad_inches=0.02)
     print(OUT / path, hist)
 
@@ -303,5 +315,7 @@ def per_position():
 if __name__ == "__main__":
     kw = dict(a.split("=", 1) for a in sys.argv[2:])
     ROUND = kw.get("round", ROUND)
+    FIXED = kw.get("fixed", FIXED)
+    MISTR = "_qr_or" if kw.get("mistr") == "or" else MISTR
     Q_TRAIN_MAX = ROUNDS[ROUND]["q_max"]
     {"tradeoff": tradeoff, "tradeoff_col": tradeoff_col, "per_position": per_position}[sys.argv[1]]()

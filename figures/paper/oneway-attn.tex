@@ -1,0 +1,21 @@
+\begin{table}[t]
+\centering
+\caption{\textbf{What MiSTR's \hrtok{} tokens attend to}: mean attention (\%) that \hrtok{} queries give each key group (over all blocks and heads), mean $\pm$ standard error over three seeds. ``This month'' \hrtok{} = the \hrtok{} tokens of the query's own point and of the other selected points in the same month. ``Same loc.'' = the query's own point, the same point in other months, and the \lrtok{} cells under it.}
+\label{tab:oneway-attn}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{l ccccc}
+\toprule
+ & \multicolumn{2}{c}{this month / season} & \multicolumn{2}{c}{other months / seasons} & same \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+MiSTR config & \hrtok{} & \lrtok{} & \hrtok{} & \lrtok{} & loc. \\
+\midrule
+PASTIS S16+S8      & 23.1\,{\scriptsize$\pm$0.2} & 15.7\,{\scriptsize$\pm$0.0} & 26.7\,{\scriptsize$\pm$0.2} & 34.5\,{\scriptsize$\pm$0.2} & 23.4\,{\scriptsize$\pm$0.0} \\
+PASTIS S8+S4       & 20.0\,{\scriptsize$\pm$1.5} & 18.8\,{\scriptsize$\pm$0.7} & 28.7\,{\scriptsize$\pm$1.1} & 32.6\,{\scriptsize$\pm$0.3} & 13.5\,{\scriptsize$\pm$0.2} \\
+PLANTEUR S16+S8    & 19.2\,{\scriptsize$\pm$0.7} & 15.0\,{\scriptsize$\pm$0.1} & 39.5\,{\scriptsize$\pm$0.4} & 26.3\,{\scriptsize$\pm$0.2} & 19.7\,{\scriptsize$\pm$0.1} \\
+BioMassters S16+S8 & 26.8\,{\scriptsize$\pm$0.1} & 12.4\,{\scriptsize$\pm$0.1} & 34.2\,{\scriptsize$\pm$0.1} & 26.6\,{\scriptsize$\pm$0.0} & 21.3\,{\scriptsize$\pm$0.1} \\
+YieldSAT S16+S8    & 26.0\,{\scriptsize$\pm$0.5} & 13.4\,{\scriptsize$\pm$0.4} & 37.1\,{\scriptsize$\pm$0.1} & 23.5\,{\scriptsize$\pm$0.8} & 14.6\,{\scriptsize$\pm$0.4} \\
+\bottomrule
+\end{tabular}}
+\end{table}

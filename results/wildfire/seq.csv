@@ -1,0 +1,5 @@
+name,patch,head,K,lr,seed,split,aucpr,precision,recall,hist_days,gmacs,best_epoch
+seq_p16_mask_K16_bs4_lr3e-4_s0,16,mask,16,0.0003,0,val,0.1729,0.2663,0.2800,12.3,73.59,18
+seq_p16_mask_K16_bs4_lr3e-4_s0,16,mask,16,0.0003,0,test_easy,0.2534,0.3260,0.3577,12.8,83.64,18
+seq_p16_mask_K16_bs4_lr3e-4_s0,16,mask,16,0.0003,0,test_medium,0.2073,0.3224,0.2715,12.0,73.59,18
+seq_p16_mask_K16_bs4_lr3e-4_s0,16,mask,16,0.0003,0,test_hard,0.2049,0.2664,0.2879,11.3,64.13,18

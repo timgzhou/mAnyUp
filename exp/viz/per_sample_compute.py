@@ -219,7 +219,7 @@ def main():
                         else:
                             right = a_.get_position().x1
             # the bin's head over its two sub-columns, underlined across both
-            fig.text((left + right) / 2, .905, rf"{c:,} $\pm$ {half} tokens", ha="center",
+            fig.text((left + right) / 2, .905, f"{max(c - half, 0):,}–{c + half:,} tokens", ha="center",  # range, not +-
                      va="bottom", fontsize=7.5, fontweight="bold")
             fig.add_artist(plt.Line2D([left, right], [.9, .9], color=rp.INK, lw=.6))
             if j < len(picks) - 1:  # a divider in the gap before the next bin

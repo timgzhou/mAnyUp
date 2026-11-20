@@ -109,9 +109,13 @@ def composite_encodings(ce, tokens: dict, timestamps: torch.Tensor, patch_size: 
         b, h, w, T, bs, D = t.shape
         dev, n = t.device, ce.embedding_dim_per_embedding_type
         chan = ce.per_modality_channel_embeddings[mod.name]
-        key = ("composite", name, h, w, T, bs, D, patch_size, input_res, _amp_key(dev),
-               chan.data_ptr(), chan._version)
-        st = _TABLES.get(key)
+        # one table per shape, rebuilt when the (learned) channel embeddings change: keyed on the
+        # tensor's version, only the newest kept (one per optimizer step accumulated on the GPU
+        # in training's eval-mode coarse passes: ~0.8 GB / epoch, 2026-11-16)
+        key = ("composite", name, h, w, T, bs, D, patch_size, input_res, _amp_key(dev))
+        ver = (chan.data_ptr(), chan._version)
+        got = _TABLES.get(key)
+        st = got[1] if got is not None and got[0] == ver else None
         if st is None:      # (as _apply_encodings_per_modality: zeros, then += each part)
             if chan.shape[0] != bs:
                 raise ValueError(f"{name}: {chan.shape[0]} channel embeddings, {bs} band sets")
@@ -122,7 +126,7 @@ def composite_encodings(ce, tokens: dict, timestamps: torch.Tensor, patch_size: 
                 grid_size=(h, w), res=torch.ones(1, device=dev) * ce.calculate_gsd_ratio(
                     input_res, patch_size), encoding_dim=n, device=dev)
             st[..., 3 * n:4 * n] += sp.reshape(h, w, n)[:, :, None, None]
-            _TABLES[key] = st
+            _TABLES[key] = (ver, st)
         o = t + st                                   # (tokens + 0 = tokens: the month slot
         o[..., 2 * n:3 * n] += ce.month_embed(timestamps[:, :, 1])[:, None, None, :, None]  # after)
         out[name] = o

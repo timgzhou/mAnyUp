@@ -335,6 +335,7 @@ BIO_NORM = {
 
 class Biomassters(Task):
     name, kind, num_outputs, reduction = "biomassters", "regression", 1, "time_mean"
+    target_mean, target_std = AGBM_MEAN, AGBM_STD       # (select.min_pred: t/ha <-> standardized)
     # OlmoEarth takes one S1 (VV, VH): the ascending pass. BioMassters S2 is L2A without
     # B01/B09.
     olmoearth = OlmoEarthSetup({"S1": "sentinel1", "S2": "sentinel2_l2a"},
@@ -380,6 +381,34 @@ class BiomasstersClean(Biomassters):
 class _MSE(nn.Module):
     def forward(self, pred, target):          # pred (B, 1, H, W), target (B, H, W)
         return nn.functional.mse_loss(pred[:, 0].float(), target)
+
+
+AGBM_LOSS_MAX = 400.0   # t/ha: the BioMassters benchmark's top baseline computes no loss above it
+
+
+class BiomasstersClip(Biomassters):
+    """biomassters with the benchmark baseline's loss (Nascetti et al. 2023, supplementary sec. 1.1:
+    "We don't compute loss for high AGB values over 400"): label pixels above AGBM_LOSS_MAX t/ha
+    (0.2% of pixels, ~7% of the squared deviation; labels reach 4606) carry no loss. Data, metric
+    (all pixels) and everything else as biomassters (2026-11-16)."""
+    name = "biomassters_clip"
+    label_hi = (AGBM_LOSS_MAX - AGBM_MEAN) / AGBM_STD    # (the label oracle ranks windows so too)
+
+    def loss(self):
+        return _ClippedMSE(self.label_hi)
+
+
+class _ClippedMSE(nn.Module):
+    """MSE over the target pixels at or below `hi` (standardized units)."""
+
+    def __init__(self, hi: float):
+        super().__init__()
+        self.hi = hi
+
+    def forward(self, pred, target):
+        keep = (target <= self.hi).float()
+        se = (pred[:, 0].float() - target) ** 2
+        return (se * keep).sum() / keep.sum().clamp(min=1)
 
 
 # ---- GEOID-Flood -----------------------------------------------------------------------------
@@ -614,6 +643,6 @@ YieldSatRawYear = _year(YieldSatRaw, 24)      # (its 24 slots: two years around 
 
 
 TASKS: dict[str, Task] = {t.name: t for t in (Pastis(), PastisClean(), PastisS2(), PastisS2Months(), Planteur(), PlanteurS2(),
-                                              Biomassters(), BiomasstersClean(), GeoidFlood(), GeoidSeries(),
+                                              Biomassters(), BiomasstersClean(), BiomasstersClip(), GeoidFlood(), GeoidSeries(),
                                               GeoidSeriesFlood(), GeoidSeriesFloodDates(), YieldSatML24(), YieldSatRaw(),
                                               PastisYear(), PlanteurYear(), BiomasstersYear(), YieldSatRawYear())}

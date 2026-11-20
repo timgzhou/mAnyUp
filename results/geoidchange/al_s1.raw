@@ -1,0 +1,21 @@
+[al_pre_K0] epoch 1/6 loss 0.6397 22s
+[al_pre_K0] epoch 2/6 loss 0.4669 45s
+[al_pre_K0] epoch 3/6 loss 0.4218 70s
+[al_pre_K0] epoch 4/6 loss 0.4103 96s
+[al_pre_K0] epoch 5/6 loss 0.3958 119s
+[al_pre_K0] epoch 6/6 loss 0.3765 139s
+{"name": "al_pre_K0", "pos": "preev", "ctx": 0, "comp": 0, "ref": "prev", "seed": 1, "val": 0.5154, "val_chips": 2852, "val_npre": 1.0, "test": 0.4856, "test_chips": 2997, "test_npre": 1.0}
+[al_pre_K15_mean] epoch 1/6 loss 0.6204 91s
+[al_pre_K15_mean] epoch 2/6 loss 0.4742 185s
+[al_pre_K15_mean] epoch 3/6 loss 0.4261 272s
+[al_pre_K15_mean] epoch 4/6 loss 0.4072 372s
+[al_pre_K15_mean] epoch 5/6 loss 0.3926 464s
+[al_pre_K15_mean] epoch 6/6 loss 0.3748 555s
+{"name": "al_pre_K15_mean", "pos": "preev", "ctx": 15, "comp": 0, "ref": "mean", "seed": 1, "val": 0.5532, "val_chips": 2852, "val_npre": 8.55, "test": 0.5381, "test_chips": 2997, "test_npre": 11.02}
+[al_pre_K7_mean] epoch 1/6 loss 0.6438 64s
+[al_pre_K7_mean] epoch 2/6 loss 0.4819 123s
+[al_pre_K7_mean] epoch 3/6 loss 0.4260 186s
+[al_pre_K7_mean] epoch 4/6 loss 0.4051 250s
+[al_pre_K7_mean] epoch 5/6 loss 0.3900 313s
+[al_pre_K7_mean] epoch 6/6 loss 0.3829 375s
+{"name": "al_pre_K7_mean", "pos": "preev", "ctx": 7, "comp": 0, "ref": "mean", "seed": 1, "val": 0.5201, "val_chips": 2852, "val_npre": 6.27, "test": 0.5241, "test_chips": 2997, "test_npre": 6.93}

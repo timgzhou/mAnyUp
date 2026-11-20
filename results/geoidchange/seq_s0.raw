@@ -1,0 +1,49 @@
+[prev_K0] epoch 1/6 loss 0.6571 27s
+[prev_K0] epoch 2/6 loss 0.4869 45s
+[prev_K0] epoch 3/6 loss 0.4492 63s
+[prev_K0] epoch 4/6 loss 0.4240 81s
+[prev_K0] epoch 5/6 loss 0.4137 99s
+[prev_K0] epoch 6/6 loss 0.3921 118s
+{"name": "prev_K0", "pos": "prev", "ctx": 0, "comp": 0, "ref": "prev", "seed": 0, "val": 0.4785, "val_chips": 2852, "val_npre": 1.0, "test": 0.4643, "test_chips": 2997, "test_npre": 1.0}
+[pre_K0] epoch 1/6 loss 0.6230 13s
+[pre_K0] epoch 2/6 loss 0.4619 32s
+[pre_K0] epoch 3/6 loss 0.4193 49s
+[pre_K0] epoch 4/6 loss 0.4029 65s
+[pre_K0] epoch 5/6 loss 0.3945 84s
+[pre_K0] epoch 6/6 loss 0.3790 102s
+{"name": "pre_K0", "pos": "preev", "ctx": 0, "comp": 0, "ref": "prev", "seed": 0, "val": 0.4742, "val_chips": 2852, "val_npre": 1.0, "test": 0.4749, "test_chips": 2997, "test_npre": 1.0}
+[pre_K3_mean] epoch 1/6 loss 0.6244 15s
+[pre_K3_mean] epoch 2/6 loss 0.4669 35s
+[pre_K3_mean] epoch 3/6 loss 0.4198 56s
+[pre_K3_mean] epoch 4/6 loss 0.4142 74s
+[pre_K3_mean] epoch 5/6 loss 0.3833 94s
+[pre_K3_mean] epoch 6/6 loss 0.3696 114s
+{"name": "pre_K3_mean", "pos": "preev", "ctx": 3, "comp": 0, "ref": "mean", "seed": 0, "val": 0.5081, "val_chips": 2852, "val_npre": 3.66, "test": 0.5098, "test_chips": 2997, "test_npre": 3.81}
+[pre_K3_last] epoch 1/6 loss 0.6422 17s
+[pre_K3_last] epoch 2/6 loss 0.4835 35s
+[pre_K3_last] epoch 3/6 loss 0.4208 55s
+[pre_K3_last] epoch 4/6 loss 0.4077 76s
+[pre_K3_last] epoch 5/6 loss 0.4043 99s
+[pre_K3_last] epoch 6/6 loss 0.3706 122s
+{"name": "pre_K3_last", "pos": "preev", "ctx": 3, "comp": 0, "ref": "prev", "seed": 0, "val": 0.4845, "val_chips": 2852, "val_npre": 3.66, "test": 0.4915, "test_chips": 2997, "test_npre": 3.81}
+[pre_comp4] epoch 1/6 loss 0.6212 10s
+[pre_comp4] epoch 2/6 loss 0.4642 25s
+[pre_comp4] epoch 3/6 loss 0.4124 43s
+[pre_comp4] epoch 4/6 loss 0.4087 61s
+[pre_comp4] epoch 5/6 loss 0.3902 78s
+[pre_comp4] epoch 6/6 loss 0.3736 95s
+{"name": "pre_comp4", "pos": "preev", "ctx": 0, "comp": 4, "ref": "prev", "seed": 0, "val": 0.4888, "val_chips": 2852, "val_npre": 3.66, "test": 0.4844, "test_chips": 2997, "test_npre": 3.81}
+[pre_K7_mean] epoch 1/6 loss 0.6420 19s
+[pre_K7_mean] epoch 2/6 loss 0.4782 39s
+[pre_K7_mean] epoch 3/6 loss 0.4271 62s
+[pre_K7_mean] epoch 4/6 loss 0.4098 87s
+[pre_K7_mean] epoch 5/6 loss 0.3950 110s
+[pre_K7_mean] epoch 6/6 loss 0.3750 131s
+{"name": "pre_K7_mean", "pos": "preev", "ctx": 7, "comp": 0, "ref": "mean", "seed": 0, "val": 0.5173, "val_chips": 2852, "val_npre": 6.27, "test": 0.5261, "test_chips": 2997, "test_npre": 6.93}
+[pre_K15_mean] epoch 1/6 loss 0.6163 35s
+[pre_K15_mean] epoch 2/6 loss 0.4794 79s
+[pre_K15_mean] epoch 3/6 loss 0.4297 126s
+[pre_K15_mean] epoch 4/6 loss 0.4086 172s
+[pre_K15_mean] epoch 5/6 loss 0.3926 217s
+[pre_K15_mean] epoch 6/6 loss 0.3830 263s
+{"name": "pre_K15_mean", "pos": "preev", "ctx": 15, "comp": 0, "ref": "mean", "seed": 0, "val": 0.5177, "val_chips": 2852, "val_npre": 8.55, "test": 0.5306, "test_chips": 2997, "test_npre": 11.02}

@@ -5,6 +5,9 @@
                                                      head) + _grid.png (heads x pairs, zoomed)
                                                      + figures/tessera_frozen_simple.png (UNet,
                                                      composites vs task-tuned MiSTR, stars)
+    python -m exp.viz.tessera_frozen_tradeoff paper  -> figures/paper/17_Tessera-MiSTR.pdf (appendix,
+                                                     after TerraMind: PASTIS only, one CVPR column,
+                                                     fig 15's fonts / sizes / legend layout)
 
 Reads results/tessera/pastis_frozen{,_mlp,_linear}.csv (exp.tessera.head). x = encoder + head
 GMACs per 128 px patch (the head is the same for every point of a panel). Drawn:
@@ -47,9 +50,19 @@ GREY = "0.45"
 
 
 def load(fname):
-    df = pd.read_csv(RES / fname).drop_duplicates("config", keep="last")
+    """one row per config: the mean over head seeds (exp.tessera.head --seed; embeddings, pool
+    queries and picks are seed 0's), + <metric>_se (standard error, 0 for one seed) and n_seeds."""
+    df = pd.read_csv(RES / fname).drop_duplicates(["config", "seed"], keep="last")
     df["gmacs"] = df.encoder_gmacs + df.head_gmacs
-    return df.set_index("config")
+    if "test_miou" in df:                     # mIoU in 0-100, as the paper (2026-11-16)
+        df["test_miou"] = df.test_miou * 100
+    g = df.groupby("config")
+    out = g[[c for c in df.select_dtypes("number").columns if c != "seed"]].mean()
+    for c in ("test_miou", "test_rmse"):
+        if c in df:
+            out[f"{c}_se"] = g[c].sem().fillna(0)
+    out["n_seeds"] = g.size()
+    return out
 
 
 def series(df, pair, pick, budgets):
@@ -104,7 +117,7 @@ def panel(ax, df, title, pairs=PAIRS):
         lo, hi = min(xs) / 1.35, max(xs) * 1.35
         sel = df[(df.gmacs >= lo) & (df.gmacs <= hi)]
         ax.set_xlim(lo, hi)
-        ax.set_ylim(sel.test_miou.min() - .008, sel.test_miou.max() + .008)
+        ax.set_ylim(sel.test_miou.min() - .8, sel.test_miou.max() + .8)
     ax.set_title(title, fontsize=10)
     ax.set_xlabel("GMACs per 128 px patch (encoder + head)")
     ax.grid(True, which="major", color="0.9", lw=0.6)
@@ -179,7 +192,86 @@ def simple_all():
     print(f"Wrote {out}")
 
 
+PAPER_OUT = Path("figures/paper/17_Tessera-MiSTR.pdf")
+PAPER_PAIRS = ["sea>mon", "bimon>mon", "mon>semi", "mon>raw", "semi>raw"]   # coarse -> fine
+PAPER_LEVEL = {"sea": "season", "bimon": "2-month", "mon": "month", "semi": "half-month", "raw": "raw"}
+
+
+def paper():
+    """PASTIS, frozen Tessera-v2-small, UNet head: composites at each temporal resolution vs MiSTR
+    with task-tuned decoder attention (lone stars, one colour per pair, Set2 in pair order as
+    fig 15), in fig 15's style (exp.viz.terramind_tradeoff.paper)."""
+    from exp.viz import res_pairs_tradeoff as rp
+    from matplotlib.ticker import LogLocator, NullFormatter
+    K = 0.45
+    df = load("pastis_frozen.csv")
+    comp = df.loc[[f"fix-{lv}" for lv in PAPER_LEVEL]].sort_values("gmacs")
+    col = dict(zip(PAPER_PAIRS, plt.get_cmap("Set2").colors))
+    with plt.rc_context({"font.size": 7, "axes.titlesize": 7.5, "axes.labelsize": 7,
+                         "xtick.labelsize": 6.5, "ytick.labelsize": 6.5,
+                         "font.family": ["Liberation Serif", "DejaVu Sans"],
+                         "mathtext.fontset": "stix", "pdf.fonttype": 42}):
+        fig, ax = plt.subplots(figsize=(3.3, 2.3), facecolor=rp.SURFACE)
+        ax.set_facecolor(rp.SURFACE)
+        ax.plot(comp.gmacs, comp.test_miou, "--s", color=rp.INK, lw=1.2 * K, ms=7 * K, alpha=0.75,
+                mfc=rp.SURFACE, mec=rp.INK, mew=1.4 * K, zorder=3)
+        ax.errorbar(comp.gmacs, comp.test_miou, yerr=comp.test_miou_se, fmt="none", ecolor=rp.INK,
+                    elinewidth=0.6, capsize=1.2, alpha=0.75, zorder=3)     # (+- 1 s.e. over head seeds)
+        for cfg, r in comp.iterrows():
+            low = cfg == "fix-sea"           # (season: beside the point, clear of the x axis)
+            ax.annotate(PAPER_LEVEL[cfg[4:]], (r.gmacs, r.test_miou), xytext=(4, 0) if low else (3, -5),
+                        textcoords="offset points", ha="left", va="center" if low else "top",
+                        fontsize=6, zorder=5)
+        for pair in PAPER_PAIRS:
+            bs, x, y = series(df, pair, "tattn", ("0.25", "0.5", "1", "1.5", "2", "3"))
+            e = [df.loc[f"{pair}-b{b}-tattn", "test_miou_se"] for b in bs]
+            ax.errorbar(x, y, yerr=e, fmt="none", ecolor=col[pair], elinewidth=0.6, capsize=1.2, zorder=5)
+            ax.plot(x, y, "*", color=col[pair], ms=5, mew=0, zorder=6)
+        ax.set_xscale("log")
+        ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 5)))
+        ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
+        ax.xaxis.set_minor_formatter(NullFormatter())
+        ax.margins(0.08)
+        lo, hi = ax.get_xlim()
+        ax.set_xlim(lo, hi * 1.25)          # (room for the "raw" label)
+        ax.tick_params(pad=1.5)
+        ax.grid(True, color=rp.GRID, lw=0.8 * K)
+        ax.set_axisbelow(True)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.set_xlabel("GMACs per sample")
+        ax.set_ylabel("test mIoU $\\rightarrow$")
+        ax.set_title("PASTIS", loc="left", fontweight="bold", pad=10)
+        ax.text(0, 1.02, "crop types, mIoU, frozen Tessera v2 + UNet head", fontsize=6.5,
+                transform=ax.transAxes, va="bottom")
+        fig.subplots_adjust(left=0.14, right=0.98, bottom=0.2, top=0.88)
+        star = dict(marker="*", ls="none", ms=11 * K, mew=0)
+        h = [Line2D([], [], color=col[p], **star) for p in PAPER_PAIRS]
+        lab = [" & ".join(PAPER_LEVEL[x] for x in p.split(">")) for p in PAPER_PAIRS]
+        leg = fig.legend(h, lab, loc="upper left", borderaxespad=0, ncol=2, frameon=False,
+                         title="\u2605 MiSTR Tessera v2 (ours)", title_fontproperties={"weight": "bold"},
+                         alignment="left", handlelength=1.2, columnspacing=1.0)
+        fig.add_artist(leg)
+        h = [Line2D([], [], color=rp.INK, marker="s", ms=7 * K, ls="--", lw=1.2 * K,
+                    mfc=rp.SURFACE, alpha=0.75)]
+        leg2 = fig.legend(h, ["composites"], loc="upper left", borderaxespad=0, frameon=False,
+                          title="fixed-res Tessera v2", title_fontproperties={"weight": "bold"},
+                          alignment="left", handlelength=2.6)
+        from matplotlib.transforms import Bbox
+        r = fig.canvas.get_renderer()
+        to_fig = fig.transFigure.inverted()
+        span = to_fig.transform_bbox(Bbox.union([ax.get_tightbbox(r)]))
+        leg.set_bbox_to_anchor((span.x0, span.y0 - 0.02), transform=fig.transFigure)
+        b1 = to_fig.transform_bbox(leg.get_window_extent(r))
+        leg2.set_bbox_to_anchor((b1.x1 + 0.05, span.y0 - 0.02), transform=fig.transFigure)
+        fig.savefig(PAPER_OUT, facecolor=rp.SURFACE, bbox_inches="tight", pad_inches=0.02)
+        plt.close(fig)
+    print(f"Wrote {PAPER_OUT}")
+
+
 def main():
+    import sys
+    if sys.argv[1:] == ["paper"]:
+        return paper()
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.8))
     for ax, (_, title, f) in zip(axes, HEADS):
         panel(ax, load(f), title)

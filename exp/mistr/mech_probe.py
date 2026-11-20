@@ -377,7 +377,13 @@ def load_run(name, bs):
     b0 = next(iter(dl["val"]))
     sel = build_selector_for(task, cfg, model, (b0.ms, b0.ss))
     model.load_state_dict(ck["model"])
-    nn.ModuleList(sel.modules()).load_state_dict(ck["selector"])
+    # pre-rename (2026-11-13) checkpoints also keep the threshold's time-entropy table tab_t
+    selector = ck["selector"]
+    if isinstance(selector, dict):
+        selector = {k: v for k, v in selector.items() if not k.endswith("tab_t")}
+    else:
+        selector = [{k: v for k, v in sd.items() if k != "tab_t"} for sd in selector]
+    nn.ModuleList(sel.modules()).load_state_dict(selector)
     set_attn(model, cfg.model.attention)
     if model.mix.attn != "cross_hr":
         raise ValueError(f"{name}: attention {cfg.model.attention}, the probe is for one_way")
