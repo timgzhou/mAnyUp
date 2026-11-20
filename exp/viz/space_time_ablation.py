@@ -1,153 +1,203 @@
-"""Fixed-resolution OlmoEarth tiny on the regular grid, no crops (rounds 43, 47, 48): the same
-runs drawn twice, in the style of exp.viz.shift_grid_tradeoff.
+"""Appendix apx:separate (two single-column figures, 2 x 2 panels, since 2026-11-15): spatial and temporal resolution each help, with diminishing returns. Two figures,
+each varying one axis of fixed-resolution OlmoEarth tiny (regular grid, no crops) with the other held:
 
     python -m exp.viz.space_time_ablation
-      -> figures/paper/09_patch_size_ablation.pdf           monthly composites only, a point per patch size
-      -> figures/paper/10_temporal_resolution_ablation.pdf  16 px patches only, a point per input cadence
+      -> figures/paper/09_patch_size_ablation.pdf          seasonal composites, patch 16..4, ROUND 1,
+                                                           + legacy S2 (hollow, dashed; added 2026-11-15)
+                                                           (results/<task>/mistr.csv: Fig 03's fixed runs)
+      -> figures/paper/10_temporal_resolution_ablation.pdf 16 px patches, annual / seasonal / monthly
+                                                           composites, ROUND 1 (fig 03's protocol), mean
+                                                           +- s.e. over seeds; T_year = the *_year tasks
+
+Since 2026-11-19 the time figure is on round 1 (it was on the legacy inject_fft runs, 50 epochs, whose
+seasonal points trained at batch 32 against batch 8 for the others: PLANTEUR's legacy T_sea fell below
+T_year). Every acquisition (T_acq) stays legacy (one seed, half the epochs; PASTIS and YieldSAT only),
+hollow on a dashed segment like S2 in the space figure: the new code has no per-acquisition input and
+its cost (9-17x monthly GMACs) is not worth retraining. (A single cadence x patch grid figure,
+09_space-time-grid, was tried 2026-11-15 and dropped: the appendix shows that each axis helps, not which
+to buy.)
 """
-from pathlib import Path
+import csv
+import re
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import matplotlib.ticker
+import matplotlib.ticker as mt
 import pandas as pd
 
-TASKS = {"pastis": ("PASTIS", "mIoU", True), "biomassters": ("BioMassters", "RMSE", False),
-         "yieldsat_raw": ("YieldSAT", "RMSE", False)}
-# inference GMACs per sample, traced with --flops: {task: {cadence: {patch size: GMACs}}}
-GMACS = {
-    "pastis": {"year": {16: 0.38, 8: 1.73, 4: 10.55}, "season": {16: 1.73, 8: 10.55, 4: 100.19},
-               "all": {16: 6.26, 8: 53.66, 4: 673.2}, "raw": {16: 62.70, 8: 783.57}},
-    "biomassters": {"year": {16: 0.36, 8: 1.68, 4: 10.32},
-                    "season": {16: 1.68, 8: 10.32, 4: 99.28},
-                    "all": {16: 5.14, 8: 42.09, 4: 512.9}},
-    "yieldsat_raw": {"year": {16: 0.27, 8: 1.20, 4: 6.84}, "season": {16: 0.80, 8: 4.00, 4: 34.33},
-                     "all": {16: 2.10, 8: 13.60, 4: 137.8}, "raw": {16: 39.57, 8: 477.10}},
-}
-STEPS = {"year": "one composite", "season": "seasonal composites", "all": "monthly composites",
-         "raw": "every acquisition"}
-SET2 = ("#66c2a5", "#fc8d62", "#8da0cb", "#e78ac3")        # ColorBrewer Set2: lines, markers
-DARK2 = ("#1b9e77", "#d95f02", "#7570b3", "#e7298a")       # the same hues darker: line labels
-MARKS = (("D", 8.5), ("o", 8), ("s", 7.5), ("^", 8.5))
-INK, MUTED, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
+from exp.viz import round1_main as r1
+
+# task -> (title, subtitle, higher is better)
+TASKS = {"pastis": ("PASTIS", "mIoU", True), "planteur": ("PLANTEUR", "mIoU", True),
+         "biomassters": ("BioMassters", "RMSE", False), "yieldsat_raw": ("YieldSAT", "RMSE", False)}
+# legacy inference GMACs per sample at 16 px patches, traced with --flops: {task: {cadence: GMACs}}
+CAD = ("year", "season", "all", "raw")
+TEX = {"year": r"$T_\mathrm{year}$", "season": r"$T_\mathrm{sea}$", "all": r"$T_\mathrm{mon}$",
+       "raw": r"$T_\mathrm{acq}$"}
+CAD_NAME = {"year": "1 annual composite", "season": "4 seasonal composites", "all": "12 monthly composites",
+            "raw": "every acquisition"}
+RAMP = ("#a1dab4", "#41b6c4", "#2c7fb8", "#253494")    # YlGnBu: finer = darker
+MUTED, GRID, LINE = "#52514e", "#e8e7e3", "#c9c8c2"
 
 
-def rows(task):
-    """-> DataFrame (steps, P, x GMACs, y test metric), seeds averaged."""
-    f = pd.read_csv(f"results/{task}/inject_fft.csv", low_memory=False)
-    r = f.run.astype(str)
-    g = f[r.str.contains(r"_none_native_set_(?:lr(?:all|year|raw)_)?(?:lrps\d_)?lr0.001_ep\d+"
-                         r"(?:_seed1)?$")].drop_duplicates("run", keep="last").copy()
-    g["P"] = g.lr_patch.astype(int)
-    g["steps"] = g.run.str.extract(r"_lr(all|year|raw)_")[0].fillna("season")
-    g = g.groupby(["steps", "P"]).test_primary.mean().reset_index(name="y")
-    g["x"] = [GMACS[task].get(s, {}).get(p) for s, p in zip(g.steps, g.P)]
-    return g.dropna(subset=["x"])
+def space_rows(task):
+    """-> DataFrame (P, x GMACs, y, hollow): round 1 fixed seasonal runs (seeds averaged, cost on test) +
+    S2, which round 1 does not have: the legacy one-seed run (half the epochs; cost traced on val batches,
+    results/<task>/inject_flops.csv), drawn hollow on a dashed segment."""
+    f = [(p, x, y, False) for fam, p, x, y in r1.fixed(task, r1.rows(task)) if fam == "sea"]
+    pt = legacy_point(task, "lrps2")
+    if pt:
+        f.append((2, *pt, True))
+    return pd.DataFrame(f, columns=["P", "x", "y", "hollow"]).sort_values("x")
 
 
-def draw(by, out):
-    """by "steps": a line per cadence, markers = patch size; by "P": the reverse."""
-    other = "P" if by == "steps" else "steps"
-    lines = list(STEPS) if by == "steps" else [16, 8, 4]
-    marks = [16, 8, 4] if by == "steps" else list(STEPS)
-    name = (lambda v: STEPS[v]) if by == "steps" else (lambda v: f"{v} px patches")
-    mname = (lambda v: f"{v} px patches") if by == "steps" else (lambda v: STEPS[v])
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.8), facecolor=SURFACE)
-    for ax, (task, (title, metric, up)) in zip(axes, TASKS.items()):
-        ax.set_facecolor(SURFACE)
-        g = rows(task)
-        for i, v in enumerate(lines):
-            c = g[g[by] == v].sort_values("x")
-            if not len(c):
-                continue
-            ax.plot(c.x, c.y, "-", color=SET2[i], lw=2.6, zorder=2)
-            for r in c.itertuples():
-                m, ms = MARKS[marks.index(getattr(r, other))]
-                ax.plot(r.x, r.y, m, ms=ms, color=SET2[i], mec=SURFACE, mew=1.2, zorder=3)
-        ax.set_xscale("log")
-        ax.xaxis.set_major_locator(matplotlib.ticker.LogLocator(subs=(1, 3)))   # 3+ decades wide
-        ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%g"))
-        ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-        ax.margins(x=0.09, y=0.12)
-        if not up:
-            ax.invert_yaxis()
-        ax.grid(True, color=GRID, lw=0.8)
-        ax.set_axisbelow(True)
-        for sp in ("top", "right"):
-            ax.spines[sp].set_visible(False)
-        ax.set_title(title, loc="left", fontsize=12.5, fontweight="bold")
-        ax.set_xlabel("Inference GMACs per sample")
-        ax.set_ylabel(f"{metric} (higher is better)" if up else
-                      f"{metric} (lower is better; axis flipped)")
-    h = [plt.Line2D([], [], color=SET2[i], lw=2.5) for i in range(len(lines))]
-    lab = [name(v) for v in lines]
-    h += [plt.Line2D([], [], marker=m, ms=ms, ls="none", color=MUTED, mec=SURFACE, mew=1.2)
-          for (m, ms), _ in zip(MARKS, marks)]
-    lab += [mname(v) for v in marks]
-    fig.legend(h, lab, loc="lower center", ncol=len(lab), frameon=False, fontsize=10,
-               columnspacing=1.6, handletextpad=0.5, bbox_to_anchor=(0.5, 0.0))
-    fig.tight_layout(rect=(0, 0.075, 1, 1), w_pad=2.2)
-    fig.savefig(out, facecolor=SURFACE)
+def legacy_point(task, tag):
+    """(GMACs, metric) of a legacy one-seed fixed run inject_fft_<task>_..._native_set_<tag>_... (half
+    the epochs; cost traced on val batches, results/<task>/inject_flops.csv), or None: the points round 1
+    does not have (S2, T_acq), drawn hollow on a dashed segment."""
+    run = rf"inject_fft_{task}_tiny_none_native_set_{tag}_lr0.001_ep\d+"
+    leg = pd.read_csv(f"results/{task}/inject_fft.csv", low_memory=False)
+    leg = leg[leg.run.astype(str).str.fullmatch(run + r"(_seed\d)?")]
+    with open(f"results/{task}/inject_flops.csv") as fh:     # (rows have uneven trailing fields)
+        rd = csv.reader(fh)
+        hd = next(rd)
+        fl = [float(r[hd.index("gmacs")]) for r in rd if re.fullmatch(run, r[hd.index("run")])]
+    if not (len(leg) and fl):
+        return None
+    return fl[-1], float(leg.test_primary.mean()) * (100 if task in r1.PCT_TASKS else 1)
+
+
+def time_rows(task):
+    """-> DataFrame (steps, x GMACs, y, ys = standard error over seeds), ROUND 1 16 px fixed runs:
+    T_sea / T_mon of fig 03 (results/<task>/mistr.csv) + T_year (results/<task>_year/mistr.csv,
+    the *_year tasks: one composite of all month slots, 2026-11-19)."""
+    out = []
+    for steps, t, coarse in (("year", f"{task}_year", "season"), ("season", task, "season"),
+                             ("all", task, "month")):
+        d = r1.rows(t)
+        if not len(d):
+            continue
+        g = d[d.run.str.startswith("fixed_") & (d["model.coarse_patch"] == 16)
+              & (d["model.coarse_time"] == coarse)]
+        if not len(g):
+            continue
+        y = g.test_primary * (100 if task in r1.PCT_TASKS and t not in r1.PCT_TASKS else 1)
+        out.append(dict(steps=steps, x=g.gmacs.mean(), y=y.mean(), ys=y.sem(), n=len(g), hollow=False))
+    pt = legacy_point(task, "lrraw")       # (T_acq: legacy, half the epochs -- too costly to retrain)
+    if pt:
+        out.append(dict(steps="raw", x=pt[0], y=pt[1], ys=float("nan"), n=1, hollow=True))
+    return pd.DataFrame(out, columns=["steps", "x", "y", "ys", "n", "hollow"]).sort_values("x")
+
+
+def style(ax, title, sub, up, ys):
+    ax.set_xscale("log")
+    lo, hi = ax.get_xlim()      # 1-3-10 ticks up to ~2.5 decades, else decades only (no collisions)
+    ax.xaxis.set_major_locator(mt.LogLocator(subs=(1, 3) if hi / lo < 400 else (1,), numticks=8))
+    ax.xaxis.set_major_formatter(mt.FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.xaxis.set_minor_formatter(mt.NullFormatter())
+    if up:      # mIoU in 0-100, as in fig 03
+        ax.yaxis.set_major_formatter(mt.FuncFormatter(lambda v, _: f"{v:g}"))
+    else:
+        ax.invert_yaxis()
+        if max(ys) < 10:
+            ax.yaxis.set_major_formatter(mt.FormatStrFormatter("%.2f"))
+    ax.yaxis.set_major_locator(mt.MaxNLocator(5))
+    ax.margins(x=0.12, y=0.14)
+    ax.grid(True, color=GRID, lw=0.6)
+    ax.set_axisbelow(True)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    ax.set_title(r"$\bf{" + title + "}$  " + sub + ("" if up else ", flipped"), loc="left", fontsize=8)
+    ax.set_xlabel("GMACs/sample")
+
+
+# inches: figure width, left margin (y label + ticks), right margin, gap between columns (the right
+# panels' tick labels), axes size, top (panel titles), gap between rows (x ticks + next title), x label
+G = dict(W=3.25, left=0.47, right=0.04, wgap=0.40, top=0.20, axh=1.06, hgap=0.40, xlab=0.36)
+G["axw"] = (G["W"] - G["left"] - G["right"] - G["wgap"]) / 2
+
+
+def draw(out, panels, legend, note, ncol=None):
+    """Column figure (3.25 in): panels on a 2 x 2 grid. panels: [(task, DataFrame x/y, [legend key per
+    point])]; legend: [(key, label, colour)] in order. One grey line per panel, points coloured by the
+    varied resolution. 3 panels: the legend fills the 4th cell; 4 panels: legend below, in ncol
+    columns (default one row) under the note as its title."""
+    col = {k: c for k, _, c in legend}
+    four = len(panels) == 4
+    # FIXED geometry in inches (2026-11-19): every figure drawn here has the same width and the same
+    # axes boxes, so figs 7 and 8 line up side by side in the paper; only the legend strip below
+    # differs. (tight_layout / bbox_inches="tight" sized the panels by tick labels and legend.)
+    rows = -(-len(legend) // (ncol or len(legend))) if four else 0
+    leg_h = (0.17 * rows + (0.15 if ncol else 0) + 0.06) if four else 0.0
+    H = G["top"] + 2 * G["axh"] + G["hgap"] + G["xlab"] + leg_h
+    fig = plt.figure(figsize=(G["W"], H))
+    axes = []
+    for r in range(2):
+        for c in range(2):
+            x0 = G["left"] + c * (G["axw"] + G["wgap"])
+            y0 = H - G["top"] - G["axh"] - r * (G["axh"] + G["hgap"])
+            axes.append(fig.add_axes((x0 / G["W"], y0 / H, G["axw"] / G["W"], G["axh"] / H)))
+    for ax, (task, d, keys) in zip(axes, panels):
+        title, sub, up = TASKS[task]
+        hol = d.hollow.values if "hollow" in d else [False] * len(d)
+        solid = d[~pd.Series(hol, index=d.index)]
+        ax.plot(solid.x, solid.y, "-", color=LINE, lw=1.2, zorder=2)
+        for i in [i for i, h in enumerate(hol) if h and i > 0]:    # dashed into a separately trained point
+            ax.plot(d.x.iloc[i - 1:i + 1], d.y.iloc[i - 1:i + 1], "--", color=LINE, lw=1.2, zorder=2)
+        for x, y, k, h in zip(d.x, d.y, keys, hol):
+            ax.plot(x, y, "o", ms=4.5, color=col[k], mfc="white" if h else col[k],
+                    mec=col[k] if h else "white", mew=1.0 if h else 0.6, zorder=3)
+        if "ys" in d:                        # (+-1 s.e. over seeds; none for a 1-seed point)
+            for x, y, e, k in zip(d.x, d.y, d.ys, keys):
+                if pd.notna(e):
+                    ax.errorbar(x, y, yerr=e, fmt="none", ecolor=col[k], elinewidth=0.9,
+                                capsize=1.8, capthick=0.9, zorder=2.5)
+        style(ax, title, sub, up, list(d.y))
+    for i, ax in enumerate(axes[:len(panels)]):
+        if i + 2 < len(panels):              # a panel below: no x label
+            ax.set_xlabel("")
+    axes[0].set_ylabel(r"metric $\rightarrow$ better")
+    axes[2].set_ylabel(r"metric $\rightarrow$ better")
+    hk = {k for _, d, keys in panels if "hollow" in d for k, h in zip(keys, d.hollow) if h}
+    h = [plt.Line2D([], [], marker="o", ms=4.5, ls="none", color=c, mfc="white" if k in hk else c,
+                    mec=c if k in hk else "white", mew=1.0 if k in hk else 0.6) for k, _, c in legend]
+    labs = [lab for _, lab, _ in legend]
+    if four:
+        # one row of patch sizes; the held cadence (note) is in the caption
+        cx = (G["left"] + G["axw"] + G["wgap"] / 2) / G["W"]      # (centred under the panels)
+        fig.legend(h, labs, loc="lower center", ncol=ncol or len(h), frameon=False, fontsize=7.5,
+                   columnspacing=0.9, handlelength=0.8, handletextpad=0.2, borderaxespad=0,
+                   bbox_to_anchor=(cx, 0.03 / H), **({"title": note, "title_fontsize": 7} if ncol else {}))
+    else:
+        lx = axes[3]
+        lx.axis("off")
+        lx.legend(h, labs, loc="center left", frameon=False, fontsize=7, handlelength=0.8,
+                  handletextpad=0.3, labelspacing=0.7, borderaxespad=0, title=note, title_fontsize=7,
+                  alignment="left")
+    fig.savefig(out)        # (no bbox_inches="tight": the fixed width is what keeps figures aligned)
     plt.close(fig)
     print(out)
 
 
-def draw_single(out, by, fixed):
-    """One line: `by` ("steps" or "P") varies, coloured and labelled point by point; the other
-    is `fixed` (a patch size, or a cadence)."""
-    other = "P" if by == "steps" else "steps"
-    order = list(STEPS) if by == "steps" else [16, 8, 4]
-    name = (lambda v: STEPS[v]) if by == "steps" else (lambda v: f"{v} px patches")
-    note = (f"all models: {fixed} px patches on the regular grid" if by == "steps"
-            else f"all models: {STEPS[fixed]}, regular grid")
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.8), facecolor=SURFACE)
-    for ax, (task, (title, metric, up)) in zip(axes, TASKS.items()):
-        ax.set_facecolor(SURFACE)
-        g = rows(task)
-        c = g[g[other] == fixed].sort_values("x")
-        ax.plot(c.x, c.y, "-", color="#c9c8c2", lw=2.6, zorder=2)
-        for r in c.itertuples():
-            i = order.index(getattr(r, by))
-            ax.plot(r.x, r.y, "o", ms=10, color=SET2[i], mec=SURFACE, mew=1.2, zorder=3)
-            ax.annotate(name(getattr(r, by)), (r.x, r.y), xytext=(10, -4), textcoords="offset points",
-                        ha="left", va="top", fontsize=9.5, color=DARK2[i], fontweight="bold",
-                        zorder=4)
-        ax.set_xscale("log")
-        ax.xaxis.set_major_locator(matplotlib.ticker.LogLocator(subs=(1, 3)))
-        ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%g"))
-        ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-        ax.margins(x=0.09, y=0.14)
-        ax.set_xlim(right=ax.get_xlim()[1] * 14)         # room for the last label
-        if not up:
-            ax.invert_yaxis()
-        ax.grid(True, color=GRID, lw=0.8)
-        ax.set_axisbelow(True)
-        for sp in ("top", "right"):
-            ax.spines[sp].set_visible(False)
-        ax.set_title(title, loc="left", fontsize=12.5, fontweight="bold")
-        ax.set_xlabel("Inference GMACs per sample")
-        ax.set_ylabel(f"{metric} (higher is better)" if up else
-                      f"{metric} (lower is better; axis flipped)")
-    h = [plt.Line2D([], [], marker="o", ms=9, ls="none", color=SET2[i], mec=SURFACE, mew=1.2)
-         for i in range(len(order))]
-    h.append(plt.Line2D([], [], ls="none"))
-    fig.legend(h, [name(v) for v in order] + [note],
-               loc="lower center", ncol=len(order) + 1, frameon=False, fontsize=10, columnspacing=1.6,
-               handletextpad=0.5, bbox_to_anchor=(0.5, 0.0))
-    fig.tight_layout(rect=(0, 0.075, 1, 1), w_pad=2.2)
-    fig.savefig(out, facecolor=SURFACE)
-    plt.close(fig)
-    print(out)
+INK = "#0b0b0b"
 
 
 def main():
-    plt.rcParams.update({"pdf.fonttype": 42, "font.size": 10.5, "axes.edgecolor": MUTED,
-                         "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED,
-                         "text.color": INK})
-    draw_single("figures/paper/09_patch_size_ablation.pdf", "P", "all")
-    draw_single("figures/paper/10_temporal_resolution_ablation.pdf", "steps", 16)
-
+    plt.rcParams.update({"pdf.fonttype": 42, "font.family": "serif",
+                         "font.serif": ["Liberation Serif", "Times New Roman"], "mathtext.fontset": "stix",
+                         "font.size": 8, "axes.edgecolor": MUTED, "xtick.color": MUTED, "ytick.color": MUTED,
+                         "xtick.labelsize": 7, "ytick.labelsize": 7})
+    sp = [(t, space_rows(t)) for t in TASKS]
+    ps = sorted({p for _, d in sp for p in d.P}, reverse=True)
+    ramp = matplotlib.colors.LinearSegmentedColormap.from_list("r", RAMP)
+    leg = [(p, f"$S_{{{p}}}$", matplotlib.colors.to_hex(ramp(i / (len(ps) - 1)))) for i, p in enumerate(ps)]
+    draw("figures/paper/09_patch_size_ablation.pdf", [(t, d, list(d.P)) for t, d in sp], leg,
+         r"all: $T_\mathrm{sea}$ (4 seasonal composites)")
+    tp = [(t, time_rows(t)) for t in TASKS]
+    leg = [(c, f"{TEX[c]}: {CAD_NAME[c]}", RAMP[i]) for i, c in enumerate(CAD)]   # 4th cell: room for names
+    draw("figures/paper/10_temporal_resolution_ablation.pdf", [(t, d, list(d.steps)) for t, d in tp], leg,
+         r"all: $S_{16}$ (16 px patches)", ncol=2)
 
 if __name__ == "__main__":
     main()

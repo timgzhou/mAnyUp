@@ -53,13 +53,14 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for t in a.tasks:
-        ep = EPOCHS.get(t, 100)
+        base = t.removesuffix("_year")      # (*_year: T_year, sized and scheduled as its base task)
+        ep = EPOCHS.get(base, 100)
         for fam in a.fams:
             mon = fam == "mon"
             for ps in MONTHLY if mon else SEASONAL:
                 if ps in DROP.get((t, fam), ()) or (a.patches and ps not in a.patches):
                     continue
-                hours = (legacy_hours(t, mon, ps) * ep / LEGACY_EPOCHS.get(t, 50)
+                hours = (legacy_hours(base, mon, ps) * ep / LEGACY_EPOCHS.get(base, 50)
                          * scale.get(t, 1.0))
                 links = max(1, math.ceil(1.5 * hours / 2.4))
                 for sd in a.seeds:

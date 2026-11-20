@@ -2,10 +2,12 @@
 exp.viz.datasets_tradeoff's paper layout and style, its data functions swapped for ones reading
 results/<task>/mistr.csv (fixed_* and mistr_* runs; no legacy rows mixed in).
 
-    python -m exp.viz.round1_main  -> figures/round1_main.png
+    python -m exp.viz.round1_main          -> figures/round1_main.png (preview)
+    python -m exp.viz.round1_main --paper  -> figures/paper/03_MiSTR-result.pdf
 
-A preview (PNG), not the paper PDF: figures/paper/03_MiSTR-result.pdf is left untouched.
-Seed 0 so far: means over whatever seeds have landed.
+The paper's protocol for every dataset (decided 2026-11-15): fixed + MiSTR from OlmoEarth, 100 ep
+(BioMassters 20), MiSTR = label-oracle warm-up for the first half, then the selector.
+Means over whatever seeds have landed.
 """
 from pathlib import Path
 
@@ -14,6 +16,15 @@ import pandas as pd
 from exp.viz import datasets_tradeoff as dt
 
 TIME = {"season": "sea", "month": "mon"}
+# tasks whose primary metric is a fraction (mIoU): the paper reports it in 0-100 (2026-11-16)
+PCT_TASKS = {"pastis", "pastis_clean", "planteur"}
+
+
+def pct(d: pd.DataFrame, task: str) -> pd.DataFrame:
+    """test_primary / val_primary x 100 on PCT_TASKS (the paper's 0-100 scale); RMSE tasks unchanged."""
+    if task in PCT_TASKS:
+        d = d.assign(**{c: d[c] * 100 for c in ("test_primary", "val_primary") if c in d})
+    return d
 
 
 def rows(task):
@@ -25,7 +36,7 @@ def rows(task):
         d = d[d.eval_percentage.isna()]
     if "model.backbone" in d:          # (the tiny round only: base runs are their own figure)
         d = d[d["model.backbone"].fillna("tiny") == "tiny"]
-    return with_test_cost(round1_only(d.drop_duplicates("run", keep="last")), task)
+    return pct(with_test_cost(round1_only(d.drop_duplicates("run", keep="last")), task), task)
 
 
 ROUND1 = (r"^(mistr_[a-z_]+_S\d+Tsea\+S\d+Tmon(-w\d+)?_q[\d.]+_woracle\d+_ep\d+"
@@ -40,6 +51,10 @@ def round1_only(d: pd.DataFrame) -> pd.DataFrame:
     ok = d.run.str.match(ROUND1)
     if "train.lr" in d:
         ok &= d["train.lr"].fillna(1e-3) == 1e-3
+    # MiSTR: the oracle warm-up is the first HALF of the epochs (50 + 50, BioMassters 10 + 10);
+    # out: warm-up length pilots that share the name pattern (BioMassters woracle5_ep20, 2026-11-15)
+    w = d.run.str.extract(r"_woracle(\d+)_ep(\d+)_").astype(float)
+    ok &= ~d.run.str.startswith("mistr_") | (2 * w[0] == w[1])
     return d[~fm | ok]
 
 
@@ -104,9 +119,15 @@ def sched_pair(d, task, ps, geo, base=None):
 
 
 def main():
-    dt.rows, dt.fixed, dt.ours, dt.sched_pair = rows, fixed, ours, sched_pair
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--paper", action="store_true", help="-> figures/paper/03_MiSTR-result.pdf")
+    a = ap.parse_args()
+    dt.rows = rows
+    dt.fixed, dt.ours, dt.sched_pair = fixed, ours, sched_pair
     dt.XT = "-xhr"     # (the paper's layout: one colour per resolution pair, no controls)
-    dt.draw_paper("seg", out="figures/round1_main.png")
+    dt.draw_paper("seg", out="figures/paper/03_MiSTR-result.pdf" if a.paper
+                  else "figures/round1_main.png")
 
 
 if __name__ == "__main__":

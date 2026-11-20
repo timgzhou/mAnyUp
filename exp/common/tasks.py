@@ -596,6 +596,24 @@ class YieldSatRaw(_YieldSat):
         return {"S2": PoolYears(2, "mean")}    # the same 24 slots, clear-pixel monthly means
 
 
+# ---- T_year (appendix fig 10, 2026-11-19): ONE annual composite, the mean of the task's monthly
+# composites (GroupSteps over the whole month grid), as the coarse steps of a fixed run
+# (RunConfig.fixed, coarse_time season). Data, labels, months as the base task; only the
+# grouping differs, so a cache's month arrays equal the base task's (exp.mistr.build_cache
+# --link_months links them).
+def _year(base: type, months: int) -> type:
+    return type(f"{base.__name__}Year", (base,), {
+        "name": f"{base.name}_year", "season": months,
+        "__doc__": f"{base.name} with one composite of all {months} month slots (T_year)."})
+
+
+PastisYear = _year(Pastis, 12)
+PlanteurYear = _year(Planteur, 12)
+BiomasstersYear = _year(Biomassters, 12)
+YieldSatRawYear = _year(YieldSatRaw, 24)      # (its 24 slots: two years around the harvest)
+
+
 TASKS: dict[str, Task] = {t.name: t for t in (Pastis(), PastisClean(), PastisS2(), PastisS2Months(), Planteur(), PlanteurS2(),
                                               Biomassters(), BiomasstersClean(), GeoidFlood(), GeoidSeries(),
-                                              GeoidSeriesFlood(), GeoidSeriesFloodDates(), YieldSatML24(), YieldSatRaw())}
+                                              GeoidSeriesFlood(), GeoidSeriesFloodDates(), YieldSatML24(), YieldSatRaw(),
+                                              PastisYear(), PlanteurYear(), BiomasstersYear(), YieldSatRawYear())}
