@@ -1,0 +1,6 @@
+cfg,in_ch,gmac_per_quadrant,params_M,enc_params_M
+early_s1,4,134.90,101.3,85.7
+mid_s1,4,230.33,188.9,170.7
+early_s2pre,12,237.98,102.8,87.3
+early_s1s2pre,14,238.38,103.2,87.7
+mid_s1s2pre,14,333.81,190.8,172.7

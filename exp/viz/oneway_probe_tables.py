@@ -128,7 +128,7 @@ def mask_table(data):
         r"\caption{\textbf{Which context the trained model relies on}: change in the test metric when "
         r"a key group is masked out of the \hrtok{} tokens' attention at every block, at test time "
         r"only, for a model trained with all tokens (mIoU points$\uparrow$ on PASTIS and PLANTEUR, "
-        r"RMSE$\downarrow$ on BioMassters and YieldSAT), mean $\pm$ standard error over three seeds. "
+        r"RMSE$\downarrow$ in t/ha on BioMassters and YieldSAT), mean $\pm$ standard error over three seeds. "
         r"Red: masking hurts; green: masking helps; dark: a change of at least 3\% of the full "
         r"model's metric, light: less.}",
         r"\label{tab:oneway-mask}", r"\footnotesize", r"\setlength{\tabcolsep}{4pt}",

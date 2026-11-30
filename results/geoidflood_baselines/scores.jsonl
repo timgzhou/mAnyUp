@@ -1,0 +1,9 @@
+{"run": "gfb_early_s1s2pre_curated_s0", "k": 12, "n": 1367, "miou": 82.35, "iou_cls": [97.04, 85.3, 64.71], "biou_cls": [56.33, 68.39, 55.11], "flood_iou": 64.71, "flood_biou": 55.11}
+{"run": "gfb_early_s1_curated_s0", "k": 12, "n": 1367, "miou": 78.0, "iou_cls": [96.8, 76.51, 60.69], "biou_cls": [52.16, 57.37, 50.85], "flood_iou": 60.69, "flood_biou": 50.85}
+{"run": "gfb_early_s1_rule_s0", "k": 12, "n": 1367, "miou": 74.35, "iou_cls": [96.85, 73.08, 53.11], "biou_cls": [49.99, 52.13, 45.85], "flood_iou": 53.11, "flood_biou": 45.85}
+{"run": "gfb_early_s1s2pre_rule_s0", "k": 12, "n": 1367, "miou": 81.45, "iou_cls": [97.0, 84.79, 62.57], "biou_cls": [55.01, 67.81, 52.2], "flood_iou": 62.57, "flood_biou": 52.2}
+{"run": "gfb_early_s2pre_s0", "k": 12, "n": 1367, "miou": 82.48, "iou_cls": [97.11, 85.62, 64.71], "biou_cls": [56.95, 68.95, 55.76], "flood_iou": 64.71, "flood_biou": 55.76}
+{"run": "gfb_mid_s1_rule_s0", "k": 12, "n": 1367, "miou": 77.72, "iou_cls": [96.66, 76.91, 59.58], "biou_cls": [52.9, 53.23, 51.86], "flood_iou": 59.58, "flood_biou": 51.86}
+{"run": "gfb_mid_s1_curated_s0", "k": 12, "n": 1367, "miou": 77.33, "iou_cls": [96.66, 76.28, 59.05], "biou_cls": [54.32, 57.35, 53.53], "flood_iou": 59.05, "flood_biou": 53.53}
+{"run": "gfb_mid_s1s2pre_curated_s0", "k": 12, "n": 1367, "miou": 82.38, "iou_cls": [97.15, 84.82, 65.16], "biou_cls": [56.15, 67.23, 55.97], "flood_iou": 65.16, "flood_biou": 55.97}
+{"run": "gfb_mid_s1s2pre_rule_s0", "k": 12, "n": 1367, "miou": 81.54, "iou_cls": [97.02, 84.83, 62.76], "biou_cls": [53.34, 66.36, 53.41], "flood_iou": 62.76, "flood_biou": 53.41}

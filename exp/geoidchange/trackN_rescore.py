@@ -40,9 +40,13 @@ def main(a):
     root = kw.get("root", "data/GEOID-Flood-tileseries-long2/cache")
     tt.FAST_PREP = kw.get("fast_prep", "1") == "1"   # raw dB from the workers, normalized on the GPU (bit-identical)
     L = tt.LongTrack
-    L.root, L.stride, L.min_hist, L.near_days, L.ref_n = root, st, 30.0, 30.0, 0
+    L.root, L.stride, L.min_hist, L.near_days, L.ref_n = root, st, float(kw.get("min_hist", 30)), 30.0, 0
+    # min_hist=0 (2026-11-21): eval the event at t = 4 (24 d of history at a 6-day revisit < the 30 d training rule)
     L.mix_p = 0.0
     net = tt.EventTrack(lr, crop if crop else 32, "self", 3).cuda().eval()
+    if kw.get("unet", "0") == "1":                              # pixel UNet head (2026-11-22)
+        net.add_unet()
+    tt.GRAD_CKPT = False
     net.load_state_dict(torch.load(f"checkpoints/geoidchange/{name}_s{seed}.pt", map_location="cuda"))
     net.q_unit, net.ref_n = kw.get("q_unit", "abs"), 0          # round O: q_unit=series (share of all slots)
     net.budget_scope = "batch" if max(qs) > 0 else "sample"
@@ -56,17 +60,38 @@ def main(a):
         with open(out, "a") as f:
             f.write(json.dumps(row) + "\n")
 
-    base = {"name": name, "seed": seed, "stride": st, "lr_ps": lr, "crop": crop, "trunc": trunc, "n": n,
+    base = {"name": name, "unet": net.uh is not None, "seed": seed, "stride": st, "lr_ps": lr, "crop": crop, "trunc": trunc, "n": n,
             "q_unit": net.q_unit, "root": root}
     ref = L("test", 32, n=n, ks=ks)
+    if kw.get("common", "0") == "1":     # only series feasible at EVERY k (same series per position: no sample-set
+        cnt = {}                         # effect across positions; rows carry common = true)
+        for r in ref.recs:
+            cnt[(r["key"], r["quad"])] = cnt.get((r["key"], r["quad"]), 0) + 1
+        ref.recs = [r for r in ref.recs if cnt[(r["key"], r["quad"])] == len(ks)]
+        base["common"] = True
+        print(f"common series: {len(ref.recs) // len(ks)} x {len(ks)} positions", flush=True)
     t0 = time.time()
     if trunc:
         assert st == 1, "strided runs: the cut changes nothing (causal), use the T = 32 rows"
         keep = {(r["key"], r["quad"], r["k_fix"]) for r in ref.recs}
+        dss = {k: L("test", k + 1, ks=[k]) for k in ks}
+        if kw.get("common_prefix", "0") == "1":
+            # SAME series at every k, feasibility of the causal prefix only (k passes before the event, >= min_hist
+            # days): a series with 31 passes of history can be cut to any earlier event position. No T = 32
+            # window (passes after the event never matter when cut). Fixed models too: causal, = the T = 32 scores.
+            com = set.intersection(*({(r["key"], r["quad"]) for r in d.recs} for d in dss.values()))
+            keep = {(a, b, k) for a, b in com for k in ks}
+            base["common_prefix"] = True
+            print(f"common prefix series: {len(com)} x {len(ks)} positions", flush=True)
+        if kw.get("keys"):          # only these (key, quad) (e.g. the GEOID-baseline common set, score_baselines)
+            ks_ = {(a_, int(b_)) for a_, b_ in json.load(open(kw["keys"]))}
+            keep = {x for x in keep if (x[0], int(x[1])) in ks_}
+            base["keys"] = kw["keys"]
+            print(f"keys filter: {len(ks_)} quadrants", flush=True)
         per = {cq: {} for cq in combos}
         lt = {cq: [] for cq in combos}
         for k in ks:
-            ds = L("test", k + 1, ks=[k])
+            ds = dss[k]
             ds.recs = [r for r in ds.recs if (r["key"], r["quad"], k) in keep]
             res = tt.evaluate_multi(net, ds, combos)
             for cq, r in res.items():

@@ -11,4 +11,5 @@ set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:?submit from the repo root}"
 source env_setup/env_olmo.sh
 export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$PWD" TQDM_DISABLE=1
+[[ "$*" == *attn=flex* ]] && env PYTHONNOUSERSITE=1 pip install -q --no-index --no-warn-conflicts triton==3.5.0   # FlexAttention needs Triton
 python -W ignore -u -m exp.geoidchange.trackN_rescore "$@"

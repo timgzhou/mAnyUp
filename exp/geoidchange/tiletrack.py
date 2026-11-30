@@ -442,6 +442,7 @@ def _pad(x, seq, n_seq):
     return out, ok, slot
 
 
+GRAD_CKPT = False       # ckpt=1 (2026-11-22, finer pairs 32+8 / 16+4): every block recomputed in backward
 ATTN = "sdpa"           # chunk: the lr self-attention in query chunks of CHUNK tokens, each chunk's (S, C, N) mask
 CHUNK = 2048            # slice built on the fly and recomputed in backward (checkpoint): never a dense (S, N, N)
                         # mask -> memory ~linear in tokens (fixed S16 at T = 32 = 32768 tokens); same math as sdpa
@@ -490,6 +491,35 @@ def _chunk_attn(qc, k, v, ok, tp, i0, causal, scale):
     return F.scaled_dot_product_attention(qc, k, v, attn_mask=m[:, None], scale=scale)
 
 
+_FLEX = None
+
+
+def _flex_fn():
+    global _FLEX
+    if _FLEX is None:
+        from torch.nn.attention.flex_attention import flex_attention
+        _FLEX = torch.compile(flex_attention, dynamic=True)
+    return _FLEX
+
+
+def flex_mask(ok, tp, okq, tpq, causal, self_attn):
+    """attn=flex (2026-11-22): the LazyMask (self_attn) / CrossMask visibility rule as a FlexAttention BlockMask;
+    fully masked (query block, key block) tiles are skipped (causal + padding). Same valid rows as chunk / sdpa."""
+    from torch.nn.attention.flex_attention import create_block_mask
+    S, K = ok.shape
+    Q = okq.shape[1]
+
+    def mm(b, h, q, k):
+        vis = ok[b, k]
+        if causal:
+            near = (tp[b, k] <= tpq[b, q]) | (tp[b, k] < 0)
+            if self_attn:
+                near = near | (tpq[b, q] < 0)
+            vis = vis & near
+        return vis | (~okq[b, q] & (k == 0))
+    return create_block_mask(mm, S, None, Q, K, device=ok.device, _compile=True)
+
+
 def _block(blk, xq, xkv, mask):
     """One OlmoEarth block on queries xq (S, Q, D) reading keys / values xkv (S, K, D) under mask (S, Q, K)
     (or a FlexAttention BlockMask)."""
@@ -502,6 +532,9 @@ def _block(blk, xq, xkv, mask):
     if isinstance(mask, torch.Tensor):
         o = F.scaled_dot_product_attention(q.transpose(1, 2), k.transpose(1, 2).to(q.dtype),
                                            v.transpose(1, 2).to(q.dtype), attn_mask=mask[:, None], scale=a.scale)
+    elif not isinstance(mask, (CrossMask, LazyMask)):                    # attn=flex: BlockMask
+        o = _flex_fn()(q.transpose(1, 2), k.transpose(1, 2).to(q.dtype), v.transpose(1, 2).to(q.dtype),
+                       block_mask=mask, scale=a.scale)
     elif isinstance(mask, CrossMask):                                    # crops reading lr + crops: chunked
         from torch.utils.checkpoint import checkpoint
         qt, kt, vt = q.transpose(1, 2), k.transpose(1, 2).to(q.dtype), v.transpose(1, 2).to(q.dtype)
@@ -516,6 +549,15 @@ def _block(blk, xq, xkv, mask):
     return xq + blk.drop_path(blk.ls2(blk.mlp(blk.norm2(xq)))).to(xq.dtype)
 
 
+def _blk(blk, xq, xkv, mask):
+    if GRAD_CKPT and torch.is_grad_enabled():
+        from torch.utils.checkpoint import checkpoint
+        if xkv is xq:
+            return checkpoint(lambda b, x, m: _block(b, x, x, m), blk, xq, mask, use_reentrant=False)
+        return checkpoint(_block, blk, xq, xkv, mask, use_reentrant=False)
+    return _block(blk, xq, xkv, mask)
+
+
 def _seq_ids(seqlens):
     return torch.repeat_interleave(torch.arange(len(seqlens), device=seqlens.device), seqlens)
 
@@ -528,12 +570,12 @@ def causal_lr(mix, lr, causal=True):
     x, ok, slot = _pad(lr.x, seq, len(lr.seqlens))
     tp = torch.full(ok.shape, -1, dtype=t.dtype, device=t.device)
     tp[seq, slot] = t
-    if ATTN == "chunk":                      # same visibility, never materialized as (S, N, N)
-        lm = LazyMask(ok, tp, causal)
+    if ATTN in ("chunk", "flex"):            # same visibility, never materialized as (S, N, N)
+        lm = flex_mask(ok, tp, ok, tp, causal, True) if ATTN == "flex" else LazyMask(ok, tp, causal)
         trace = []
         for blk in mix.encoder.blocks[mix.L:]:
             trace.append(x)
-            x = _block(blk, x, x, lm)
+            x = _blk(blk, x, x, lm)
         return trace, mix.encoder.norm(x[seq, slot]), (ok, tp)
     vis = ok[:, None, :].expand(-1, ok.shape[1], -1)
     if causal:
@@ -542,7 +584,7 @@ def causal_lr(mix, lr, causal=True):
     trace = []
     for blk in mix.encoder.blocks[mix.L:]:
         trace.append(x)
-        x = _block(blk, x, x, vis)
+        x = _blk(blk, x, x, vis)
     return trace, mix.encoder.norm(x[seq, slot]), (ok, tp)
 
 
@@ -556,7 +598,9 @@ def causal_crops(mix, trace, aux, hr, owner, t_crop, causal=True):
     xc, ok_c, slot = _pad(mix._typed(hr, trace[0].dtype), tok_s, S)
     tc = torch.full(ok_c.shape, -1, dtype=tok_t.dtype, device=tok_t.device)
     tc[tok_s, slot] = tok_t
-    if ATTN == "chunk":                       # never the dense (S, Q, K) mask: built per query chunk (CrossMask)
+    if ATTN == "flex":
+        vis = flex_mask(torch.cat([ok_lr, ok_c], 1), torch.cat([t_lr.to(tc.dtype), tc], 1), ok_c, tc, causal, False)
+    elif ATTN == "chunk":                     # never the dense (S, Q, K) mask: built per query chunk (CrossMask)
         vis = CrossMask(torch.cat([ok_lr, ok_c], 1), torch.cat([t_lr.to(tc.dtype), tc], 1), ok_c, tc, causal)
     else:
         see_lr = ok_lr[:, None, :].expand(-1, ok_c.shape[1], -1)
@@ -567,7 +611,7 @@ def causal_crops(mix, trace, aux, hr, owner, t_crop, causal=True):
         vis = torch.cat([see_lr, see_c], -1)
         vis[:, :, 0] |= ~ok_c                                                # padding rows read something
     for blk, x_lr in zip(mix.encoder.blocks[mix.L:], trace):
-        xc = _block(blk, xc, torch.cat([x_lr, xc], 1), vis)
+        xc = _blk(blk, xc, torch.cat([x_lr, xc], 1), vis)
     return mix.encoder.norm(xc[tok_s, slot])
 
 
@@ -610,6 +654,57 @@ def budget_select(u, valid, target, T, WW, R=REF_N):
     return sb, t[take], w[take]
 
 
+# -- pixel UNet head (2026-11-22) ----------------------------------------------------------------------
+UNET_K = 3                       # training: the UNet sees the labelled-date pass + up to UNET_K - 1 other labelled passes
+
+
+def _cgn(i, o):
+    return nn.Sequential(nn.Conv2d(i, o, 3, padding=1, bias=False), nn.GroupNorm(min(8, o), o), nn.GELU(),
+                         nn.Conv2d(o, o, 3, padding=1, bias=False), nn.GroupNorm(min(8, o), o), nn.GELU())
+
+
+class PixUNet(nn.Module):
+    """Light 4-level conv UNet at pixel resolution (the GEOID baselines' U-Net decoder is the pixel-level
+    reference). Input per predicted pass: the mixed-res logits (C), the token features projected to FD channels and
+    painted at their own resolution (coarse tokens upsampled, crop tokens over their windows), S1 of passes t and
+    t-1 (normalized, 2 + 2). Output = logits + residual; the residual's last conv is zero-initialized, so a
+    warm-started model starts exactly at its mixed-res prediction."""
+    FD = 16
+
+    def __init__(self, C, D, widths=(16, 32, 64, 96)):
+        super().__init__()
+        self.proj = nn.Linear(D, self.FD)
+        cin = C + self.FD + 4
+        self.enc = nn.ModuleList()
+        for w in widths:
+            self.enc.append(_cgn(cin, w))
+            cin = w
+        self.dec = nn.ModuleList(_cgn(widths[i + 1] + widths[i], widths[i]) for i in range(len(widths) - 1))
+        self.out = nn.Conv2d(widths[0], C, 1)
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
+
+    def forward(self, x, logits):
+        sk = []
+        for i, e in enumerate(self.enc):
+            x = e(x if i == 0 else F.max_pool2d(x, 2))
+            sk.append(x)
+        x = sk[-1]
+        for i in range(len(self.dec) - 1, -1, -1):
+            x = self.dec[i](torch.cat([F.interpolate(x, scale_factor=2, mode="bilinear", align_corners=False),
+                                       sk[i]], 1))
+        return logits + self.out(x)
+
+
+def unet_gmac(C=3, D=192, H=512):
+    """MACs of one PixUNet pass (one predicted date) at H x H."""
+    from torch.utils.flop_counter import FlopCounterMode
+    u = PixUNet(C, D)
+    with torch.no_grad(), FlopCounterMode(display=False) as fc:
+        u(torch.zeros(1, C + PixUNet.FD + 4, H, H), torch.zeros(1, C, H, H))
+    return fc.get_total_flops() / 2 / 1e9
+
+
 # -- model -----------------------------------------------------------------------------------------------
 ABS_T = 4                        # q_unit=abs: budget = q x ABS_T x W^2 crops per sequence, whatever T is
 
@@ -617,6 +712,68 @@ ABS_T = 4                        # q_unit=abs: budget = q x ABS_T x W^2 crops pe
 class EventTrack(EventSeq):
     causal = True
     ref_n = REF_N                # reference = mean of passes s < min(t, ref_n); 1 = the first pass; 0 = none
+    @property
+    def uh(self):                # the PixUNet head or None (a class attribute would shadow the submodule)
+        return self._modules.get("unet")
+
+    def add_unet(self):
+        self.unet = PixUNet(self.n_cls, self.head.in_features).to(self.head.weight.device)
+        return self
+
+    def _refine(self, out, m, info, s, f, lo, valid, post, target, crops):
+        """PixUNet on the predicted passes. Training: the labelled-date pass + up to UNET_K - 1 other passes with
+        labels, per sample -> info['unet'] = (b, t-1, logits), out unchanged (loss added by train). Eval: every
+        pass, the refined logits replace out."""
+        B, Tm, C, H, W_ = out.shape
+        dev = out.device
+        if self.training:
+            assert target is not None, "UNet training needs the target"
+            lab = (target >= 0).flatten(2).any(2) & valid[:, 1:]                 # (B, T-1)
+            sc = torch.rand(B, Tm, device=dev) + lab.float()
+            sc[torch.arange(B, device=dev), (post - 1).clamp(0, Tm - 1)] += 2.0   # the labelled date first
+            k = min(UNET_K, Tm)
+            ti = sc.topk(k, 1).indices
+            keep = lab.gather(1, ti)
+            bi = torch.arange(B, device=dev)[:, None].expand(-1, k)[keep]
+            ti = ti[keep]
+        else:
+            bi, ti = torch.nonzero(valid[:, 1:] | True, as_tuple=True)
+        u = self.uh
+        h, w = f.shape[2:4]
+        P = self.lr_ps
+        x1 = s.sentinel1                                                      # (B, H, W, T, 2) normalized
+        res = []
+        for i0 in range(0, len(bi), 8 if self.training else 16):
+            b, t = bi[i0:i0 + 8 if self.training else i0 + 16], ti[i0:i0 + 8 if self.training else i0 + 16]
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                g = u.proj(f[b, t + 1]).permute(0, 3, 1, 2)                   # (n, FD, h, w)
+                g = F.interpolate(g.float(), size=(h * P, w * P), mode="nearest")
+                if h * P != H:
+                    g = g[..., lo:lo + H, lo:lo + H]
+                if crops is not None:                                         # crop tokens over their windows
+                    post_f, sb, st, sw, cp, W = crops
+                    hit = torch.zeros(B, Tm, dtype=torch.long, device=dev) - 1
+                    hit[b, t] = torch.arange(len(b), device=dev)
+                    j = hit[sb, st - 1]
+                    sel = j >= 0
+                    if sel.any():
+                        gp = u.proj(post_f[sel]).float()                      # (n_c, FD)
+                        ar = torch.arange(cp, device=dev)
+                        yy, xx = (sw[sel] // W) * cp, (sw[sel] % W) * cp
+                        r, c = yy[:, None, None] + ar[None, :, None], xx[:, None, None] + ar[None, None, :]
+                        gg = g.permute(0, 2, 3, 1).clone()
+                        gg[j[sel][:, None, None], r, c] = gp[:, None, None, :].expand(-1, cp, cp, -1)
+                        g = gg.permute(0, 3, 1, 2)
+                img = torch.cat([x1[b, :, :, t + 1], x1[b, :, :, t]], -1).permute(0, 3, 1, 2)   # (n, 4, H, W)
+                lg = out[b, t].float()
+                res.append(u(torch.cat([lg, g, img.float()], 1), lg).float())
+        lg = torch.cat(res) if res else out.new_zeros(0, C, H, W_)
+        if self.training:
+            info["unet"] = (bi, ti, lg)
+            return out
+        o = out.clone()
+        o[bi, ti] = lg.to(o.dtype)
+        return o
 
     def forward(self, s, days, valid, post, sel="joint", q=0.25, target=None):
         """sel oracle (training warm-up only): windows ranked by the coarse pass's cross-entropy against target
@@ -649,6 +806,8 @@ class EventTrack(EventSeq):
         info = dict(lr_tokens=int(valid.sum()) * h * w, crops=0, sel_b=None, sel_t=None,
                     slots=T * (H // self.crop) ** 2)
         if q <= 0:
+            if self.uh is not None:
+                return self._refine(m, m, info, s, f, lo, valid, post, target, None), m, info
             return m, m, info
         cp = self.crop
         W = H // cp
@@ -738,7 +897,10 @@ class EventTrack(EventSeq):
         out = m.permute(0, 1, 3, 4, 2).clone()
         out[sb[:, None, None], (st - 1)[:, None, None], r, c] = cm.permute(0, 2, 3, 1).to(out.dtype)
         info.update(crops=len(uk), crop_b=cb, sel_b=sb, sel_t=st, win_y=sy, win_x=sx)
-        return out.permute(0, 1, 4, 2, 3), m, info
+        out = out.permute(0, 1, 4, 2, 3)
+        if self.uh is not None:
+            out = self._refine(out, m, info, s, f, lo, valid, post, target, (post_f, sb, st, sw, cp, W))
+        return out, m, info
 
 
 BIOU_FRAC = 0.02                 # Boundary IoU band width: 2% of the image diagonal (Cheng et al., CVPR 2021)
@@ -928,9 +1090,14 @@ def train(kw):
     net.budget_scope = kw.get("budget", "sample")    # batch: one crop budget per batch (q x ABS_T x W^2 x B)
     net.causal = kw.get("causal", "1") == "1"
     net.q_unit = kw.get("q_unit", "total")       # total: q of all T x W^2 hr slots (refs incl.); pass: legacy
+    if kw.get("unet", "0") == "1":               # pixel UNet head (PixUNet), new params on top of a warm start
+        net.add_unet()
     if init:
-        net.load_state_dict(torch.load(init, map_location="cuda"))
-    global FAST_PREP, ATTN
+        miss = net.load_state_dict(torch.load(init, map_location="cuda"), strict=net.uh is None)
+        if net.uh is not None:
+            assert all(k.startswith("unet.") for k in miss.missing_keys), miss
+    global FAST_PREP, ATTN, GRAD_CKPT
+    GRAD_CKPT = kw.get("ckpt", "0") == "1"
     FAST_PREP = kw.get("fast_prep", "0") == "1"
     ATTN = kw.get("attn", "sdpa")                 # chunk: chunked lr self-attention (fixed S16 at T = 32)   # raw dB + int8 labels from the workers, normalize on the GPU
     n_small = int(kw.get("n", 0))
@@ -970,6 +1137,8 @@ def train(kw):
     if three:                                    # inverse class frequency, sum_c w_c f_c = 1
         f = np.array([(yy == c).sum() for c in range(3)], float) / max((yy != 255).sum(), 1)
         w = torch.tensor(1 / (3 * np.maximum(f, 1e-4))).float().cuda()
+    if kw.get("cls_w", "inv") == "none":         # loss = the GEOID baselines' (unweighted CE, ignore unlabelled)
+        w = None
     dl = DataLoader(tr, batch_size=bs, shuffle=True, num_workers=7, collate_fn=collate, drop_last=True,
                     persistent_workers=True, pin_memory=True)
     opt = torch.optim.AdamW(net.parameters(), lr=1e-4 if init else 1e-3)
@@ -1009,11 +1178,15 @@ def train(kw):
         for s, d, v, post, y, _, _, last in dl:
             qb = q_set[np.random.randint(len(q_set))] if q_set else q     # q_set: a budget drawn per batch
             yt = batch_targets(last, y, post, v, tr)
-            out, m, _ = net(s, d, v, post, "oracle" if e < warmup else tsel, qb, target=yt)
+            out, m, info = net(s, d, v, post, "oracle" if e < warmup else tsel, qb, target=yt)
             loss = cw * F.cross_entropy(m.flatten(0, 1).float(), yt.flatten(0, 1), weight=w, ignore_index=-1)
             if out is not m:
                 loss = loss + F.cross_entropy(out.flatten(0, 1).float(), yt.flatten(0, 1), weight=w,
                                               ignore_index=-1)
+            if "unet" in info:                       # pixel head on its passes (labelled date + others)
+                ub, ut, ulg = info["unet"]
+                if len(ub):
+                    loss = loss + F.cross_entropy(ulg, yt[ub, ut], weight=w, ignore_index=-1)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             nn.utils.clip_grad_norm_(net.parameters(), 1.0)
@@ -1030,6 +1203,7 @@ def train(kw):
             if score > best[0] and e + 1 > warmup:
                 best = (score, e + 1, {k: v.detach().clone() for k, v in net.state_dict().items()})
             msg = f" val post {r['iou']:.4f} miou {r['miou']:.4f} track {r['track']:.4f}"
+        msg += f" mem {torch.cuda.max_memory_allocated() / 1e9:.1f}G"
         print(f"[{kw.get('name')}] epoch {e + 1}/{ep} loss {ls / max(nb, 1):.4f}{msg} {time.time() - t0:.0f}s",
               flush=True)
         t_ep = (time.time() - t_e0) / 60
@@ -1060,7 +1234,8 @@ def train(kw):
              for split, ds in (("val", va), ("test", te), ("test_monthly", te_m))}      # pass over each split
     for qe in todo:
         res = {"name": kw.get("name"), "q": qe, "q_train": q, "crop": crop, "lr_ps": lr_ps, "seed": seed,
-               "epochs": ep, "T": T, "classes": n_cls, "head_in": head_in, "data": kw.get("data", "dense"), "mix_p": float(kw.get("mix_p", 0.5)) if monthly else 0,
+               "epochs": ep, "T": T, "classes": n_cls, "head_in": head_in, "unet": net.uh is not None,
+               "cls_w": kw.get("cls_w", "inv"), "bs": bs, "data": kw.get("data", "dense"), "mix_p": float(kw.get("mix_p", 0.5)) if monthly else 0,
                "near_days": DS.near_days if monthly else 0, "mix_ref": kw.get("mix_ref", "1") == "1" if monthly else None, "mix_flood": kw.get("mix_flood", "0") == "1" if monthly else None, "k_min": int(kw.get("k_min", 1)) if monthly else None, "test_set": "long" if long else "monthly_ref" if ref_eval else "dense", "ref_n": ref_n, "budget": net.budget_scope, "q_set": kw.get("q_set"),
                "stride": LongTrack.stride if long else 1, "ks_eval": ks_eval,
                "long_root": LongTrack.root if long else None,

@@ -40,6 +40,11 @@ COMBOS = [(128, 64), (128, 32), (64, 32), (64, 16)]
 COLOR = dict(zip(COMBOS, plt.get_cmap("Set2").colors))           # Set2 per pair, as the main datasets figure
 METRICS = [("miou", "mIoU (3-class)"), ("fbiou", "flood boundary IoU")]
 KS = (8, 12, 16, 20, 24)
+KS_LATE = (28, 31)               # late=1 (2026-11-20): per_position adds these columns (long3 test series)
+LATE = False
+MISTR_SEEDS = False               # mistr_seeds=1 (with cp=1): MiSTR stars = seed means too (2026-11-23, not in paper)
+CP = False                       # cp=1 (2026-11-20): every column on the SAME 1,266 long3 test series (31 passes of
+                                 # history, cut at the event; trackN_rescore common_prefix=1), costs measured on them
 KS_MAIN = (12, 16, 20, 24)      # 01: event at pass 8 left out (2 kept passes of history for a missed stride phase);
                                 #     every position, pass 8 included, in 02
 # fixed-res families: stride -> (line, marker, filled, legend label); every pass as the main figure's monthly
@@ -68,19 +73,31 @@ def load():
     Strided: scores and prefix costs averaged over the stride phases."""
     pref, pfix = {}, {}
     cfg = ROUNDS[ROUND]
-    for f in ("tiletrack_N_prefix_flops",) + cfg["cost"]:   # fixed costs (crop 0) from round N's table: same models;
+    tables = ("tiletrack_O_prefix_flops_long3", "tiletrack_O_prefix_flops_long3_t5") if CP else \
+        ("tiletrack_N_prefix_flops",) + cfg["cost"] + (("tiletrack_O_prefix_flops_late",) if LATE else ())
+    for f in tables:   # fixed costs (crop 0) from round N's table: same models;
                                                            # MiSTR costs from the round's own table (its q unit)
         if Path(f"{RES}/{f}.csv").exists():
             for r in csv.DictReader(open(f"{RES}/{f}.csv")):
                 if int(r["crop"]) and f == "tiletrack_N_prefix_flops" and ROUND != "N":
                     continue
+                if f.endswith("_late") and int(r["T"]) - 1 not in KS_LATE:
+                    continue                                 # T = 25 (event at 24): keep long2's cost
                 pref[(int(r["lr_ps"]), int(r["crop"]), round(float(r["q"]), 4), int(r["T"]))] = float(r["gmac"])
     if Path(f"{RES}/tiletrack_N_prefix_fixed_flops.csv").exists():
         for r in csv.DictReader(open(f"{RES}/tiletrack_N_prefix_fixed_flops.csv")):
             pfix[(int(r["lr_ps"]), int(r["T"]))] = float(r["gmac"])
+    late = {}                    # late=1: event at timestep 28 / 31 from the long3 test series (31 passes of history,
+    if LATE:                     # exp.geoidchange.trackN_rescore root=...long3 ks=24,28,31); merged into the long2 rows
+        for line in open(f"{RES}/trackN_rescore_late.jsonl"):
+            r = json.loads(line)
+            late[(r["name"], r.get("seed", 0), r["q"], bool(r.get("trunc")))] = r["test"]["per_k"]
     raw = defaultdict(list)
-    for line in open(f"{RES}/trackN_rescore.jsonl"):
+    for line in open(f"{RES}/" + (("trackN_rescore_cp4.jsonl" if 4 in KS else "trackN_rescore_cp.jsonl") if CP else "trackN_rescore.jsonl")):
         r = json.loads(line)
+        lk = late.get((r["name"], r.get("seed", 0), r["q"], bool(r.get("trunc"))))
+        if lk and r["stride"] == 1:
+            r["test"]["per_k"].update({str(k): lk[str(k)] for k in KS_LATE if str(k) in lk})
         if not r["name"].startswith(cfg["prefix"]):
             continue
         n = r["name"][len(cfg["prefix"]):]
@@ -89,8 +106,8 @@ def load():
         if r["q"] == 0 and r["stride"] == 1 and n.endswith("_cont") != (FIXED == "cont"):
             continue                                  # fixed=cont: the +8-epoch fixed models (training-matched to MiSTR,
                                                       # appendix, 2026-11-19); default: the 20-epoch ones (main Fig 05)
-        if r.get("seed", 0) != 0:                     # S32 seeds 1/2 (matched-budget check): every plotted point is
-            continue                                  # seed 0, so no mixed-seed fixed point
+        if r.get("seed", 0) != 0 and not (CP and (r["q"] == 0 or MISTR_SEEDS)):   # default: every point seed 0;
+            continue                  # cp=1 (paper Fig 19): fixed = seed mean; mistr_seeds=1: MiSTR too (3 seeds, not in paper)
         if r["stride"] > 1:
             key = ("strided", r["lr_ps"], r["stride"], 0.0)
         elif r["q"] == 0:
@@ -272,11 +289,16 @@ def tradeoff_col():
 
 
 def history_days():
-    """Median real days of history before the event, per event position (test series, long2 cache)."""
+    """Median real days of history before the event, per event position (test series, long2 cache; late positions:
+    long3)."""
     from exp.geoidchange.tileseq import Series
-    recs = json.load(open("data/GEOID-Flood-tileseries-long2/cache/test.json"))
     out = {}
     for k in KS:
+        recs = json.load(open("data/GEOID-Flood-tileseries-long" + ("3" if CP or k in KS_LATE else "2") + "/cache/test.json"))
+        if CP:                                   # the common series: >= 31 passes of history
+            out[k] = float(np.median([-Series.thin(r, 0)[2][Series.thin(r, 0)[1] - k] for r in recs
+                                      if Series.thin(r, 0)[1] >= 31]))
+            continue
         d = []
         for r in recs:
             idx, pp, rday = Series.thin(r, 0)
@@ -286,8 +308,43 @@ def history_days():
     return out
 
 
+def per_position4():
+    """8 positions (cp=1 ks=4,...,31): 4 rows x 4 columns -- rows 1-2 mIoU (t = KS[:4], then KS[4:]), rows 3-4 flood
+    bIoU, so every panel stays readable at text width."""
+    acc = load()
+    hist = history_days()
+    fig, axes = plt.subplots(4, 4, figsize=(6.875, 6.6))
+    for half in (0, 1):
+        for i, k in enumerate(KS[4 * half:4 * half + 4]):
+            ser = series(acc, lambda d, k=k: d.get(k))
+            for j, (met, lab) in enumerate(METRICS):
+                ax = axes[2 * j + half, i]
+                style(ax)
+                panel(ax, ser, met)
+                gains(ax, ser, met, fs=5.5)
+                ax.tick_params(labelsize=7)
+                ax.xaxis.set_minor_formatter(plt.NullFormatter())
+                ax.set_title(f"$t={k}$" + (" (last)" if k == 31 else "") + f", {hist[k]:.0f} d history",
+                             fontsize=7.5, pad=3)
+                if i == 0:
+                    ax.set_ylabel(f"{lab} " + r"$\uparrow$", fontsize=8)
+    for j in (0, 1):                       # shared y range per metric (both of its rows)
+        rows = axes[2 * j:2 * j + 2].ravel()
+        lo, hi = min(a.get_ylim()[0] for a in rows), max(a.get_ylim()[1] for a in rows)
+        for a in rows:
+            a.set_ylim(lo, hi)
+    fig.tight_layout(rect=(0, 0.08, 1, 1), h_pad=0.6, w_pad=0.3)
+    fig.supxlabel(X_LABEL, fontsize=8.5, y=0.065, va="bottom")
+    legend(fig, axes, ncol=4)
+    path = "02_tracking_vs_GMAC_per_event_position_cp4" + ("_matched" if FIXED == "cont" else "") + ".pdf"
+    fig.savefig(OUT / path, bbox_inches="tight", pad_inches=0.02)
+    print(OUT / path, hist)
+
+
 def per_position():
     """Columns = event position (history length), rows = metric: wide and short, to sit at text width."""
+    if len(KS) == 8:
+        return per_position4()
     acc = load()
     hist = history_days()
     fig, axes = plt.subplots(2, len(KS), figsize=(6.875, 3.8), sharex="col", sharey="row")
@@ -301,13 +358,17 @@ def per_position():
             ax.tick_params(labelsize=7)
             ax.xaxis.set_minor_formatter(plt.NullFormatter())
             if j == 0:
-                ax.set_title(f"event at timestep {k}\n({hist[k]:.0f} d history)", fontsize=8)
+                if len(KS) > 5:      # 7 columns: compact titles (0-based t; t = 31 is the last of 32)
+                    ax.set_title(f"$t={k}$" + (" (last)" if k == 31 else "") + f"\n{hist[k]:.0f} d history",
+                                 fontsize=7.5)
+                else:
+                    ax.set_title(f"event at timestep {k}\n({hist[k]:.0f} d history)", fontsize=8)
             if i == 0:
                 ax.set_ylabel(f"{lab} " + r"$\uparrow$", fontsize=8.5)
     fig.tight_layout(rect=(0, 0.15, 1, 1), h_pad=0.4, w_pad=0.3)
     fig.supxlabel(X_LABEL, fontsize=8.5, y=0.12, va="bottom")
     legend(fig, axes, ncol=4)
-    path = "02_tracking_vs_GMAC_per_event_position" + ("_matched" if FIXED == "cont" else "") + ("_or" if MISTR == "_qr_or" else "") + ".pdf"
+    path = "02_tracking_vs_GMAC_per_event_position" + ("_cp" if CP else "_late" if LATE else "") + ("_matched" if FIXED == "cont" else "") + ("_or" if MISTR == "_qr_or" else "") + ".pdf"
     fig.savefig(OUT / path, bbox_inches="tight", pad_inches=0.02)
     print(OUT / path, hist)
 
@@ -316,6 +377,14 @@ if __name__ == "__main__":
     kw = dict(a.split("=", 1) for a in sys.argv[2:])
     ROUND = kw.get("round", ROUND)
     FIXED = kw.get("fixed", FIXED)
+    LATE = kw.get("late") == "1"
+    CP = kw.get("cp") == "1"
+    MISTR_SEEDS = kw.get("mistr_seeds") == "1"
+    if CP:
+        KS = tuple(int(x) for x in kw.get("ks", "8,16,24,28,31").split(","))
+        KS_MAIN = KS
+    elif LATE:
+        KS = tuple(int(x) for x in kw.get("ks", "8,16,24,28,31").split(","))
     MISTR = "_qr_or" if kw.get("mistr") == "or" else MISTR
     Q_TRAIN_MAX = ROUNDS[ROUND]["q_max"]
     {"tradeoff": tradeoff, "tradeoff_col": tradeoff_col, "per_position": per_position}[sys.argv[1]]()

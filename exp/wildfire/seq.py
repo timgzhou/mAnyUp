@@ -107,8 +107,8 @@ def load_day(tile, year, dob):
 
 class SeqDS(Dataset):
     """-> x (L, 50, 256, 256) fp16, y (L, 256, 256) uint8, sup (L,) bool, t (L,) day offset to last day."""
-    def __init__(self, items):
-        self.items = items
+    def __init__(self, items, min_hist=1):
+        self.items, self.min_hist = items, min_hist     # train: supervise step j only if it has >= min_hist days
 
     def __len__(self):
         return len(self.items)
@@ -124,6 +124,8 @@ class SeqDS(Dataset):
         sup = np.zeros(L, bool)
         for j, d in enumerate(days):
             if it.get("score_last") and j != L - 1:
+                continue
+            if j < self.min_hist - 1:
                 continue
             if d + 1 in nxt:
                 raw = load_raw(it["tile"], it["year"], d + 1)
@@ -212,6 +214,20 @@ class FireSeqViT(FireViT):
 
 
 # ----------------------------------------------------------------------------- train / eval
+def loss_steps(logits, y):
+    """loss_fn with the dice term per step (averaged over steps) instead of pooled over every step of
+    the batch: (S, H, W) supervised steps. Focal = per-pixel mean, as loss_fn."""
+    y = y.float()
+    bce = F.binary_cross_entropy_with_logits(logits, y, reduction="none")
+    pt = torch.exp(-bce)
+    focal = (torch.where(y == 1, 0.85, 0.15) * (1 - pt) ** 2 * bce).mean()
+    p = torch.sigmoid(logits).flatten(1)
+    yy = y.flatten(1)
+    dice = 1 - (2 * (p * yy).sum(1) + 1.0) / (p.sum(1) + yy.sum(1) + 1.0)
+    return 0.5 * focal + 0.5 * dice.mean()
+
+
+
 @torch.no_grad()
 def evaluate(model, loader, dev):
     model.eval()
@@ -276,6 +292,8 @@ def main():
     ap.add_argument("--max_hours", type=float, default=2.6)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--name", default=None)
+    ap.add_argument("--min_hist", type=int, default=1, help="train: supervise only steps with >= this many days")
+    ap.add_argument("--loss", default="pool", choices=["pool", "step"], help="dice pooled over steps / per step")
     ap.add_argument("--smoke", action="store_true")
     a = ap.parse_args()
     name = a.name or f"seq_p{a.patch}_{a.head}_K{a.K}_lr{a.lr:g}_s{a.seed}"
@@ -291,7 +309,7 @@ def main():
     sup_steps = sum(sum(d + 1 in set(w["all"]) for d in w["days"]) for w in tr_items)
     print(f"{name}: {len(tr_items)} train windows, {sup_steps} supervised steps "
           f"(3-day protocol: 36,696 per epoch)", flush=True)
-    mk = lambda items, bs, sh: DataLoader(SeqDS(items), batch_size=bs, shuffle=sh, num_workers=a.workers,
+    mk = lambda items, bs, sh: DataLoader(SeqDS(items, a.min_hist if sh else 1), batch_size=bs, shuffle=sh, num_workers=a.workers,
                                           collate_fn=collate, pin_memory=True, persistent_workers=True, drop_last=sh)
     train = mk(tr_items, a.bs, True)
     val_items = eval_items("val", a.K)
@@ -302,8 +320,9 @@ def main():
         torch.optim.lr_scheduler.LinearLR(opt, 0.1, 1.0, total_iters=warm),
         torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps - warm, 1))], milestones=[warm])
     CKPT.mkdir(parents=True, exist_ok=True)
-    last, best = CKPT / f"{name}_last.pt", CKPT / f"{name}_best.pt"
+    last, best, best_auc = CKPT / f"{name}_last.pt", CKPT / f"{name}_best.pt", CKPT / f"{name}_bestauc.pt"
     ep0, best_val, log = 0, math.inf, []
+    lossf = loss_steps if a.loss == "step" else loss_fn
     if last.exists() and not a.smoke:
         ck = torch.load(last, map_location=dev)
         model.load_state_dict(ck["model"]); opt.load_state_dict(ck["opt"]); sched.load_state_dict(ck["sched"])
@@ -319,7 +338,7 @@ def main():
             m = sup & valid
             if not m.any():
                 continue
-            loss = loss_fn(logits[m], y[m])
+            loss = lossf(logits[m], y[m])
             opt.zero_grad(set_to_none=True); loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step(); sched.step(); tl += loss.item()
@@ -334,22 +353,27 @@ def main():
             print("peak mem", torch.cuda.max_memory_allocated() / 1e9, "GB"); return
         if v["loss"] < best_val:
             best_val = v["loss"]; torch.save(model.state_dict(), best)
+        if v["aucpr"] >= max(r["val_aucpr"] for r in log):
+            torch.save(model.state_dict(), best_auc)
         torch.save(dict(model=model.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(),
                         epoch=ep + 1, best_val=best_val, log=log), last)
         el = time.time() - t0
         if ep + 1 < a.epochs and el + el / (ep + 1 - ep0) > a.max_hours * 3600:
             print("time budget: stopping for the next link", flush=True); return
-    model.load_state_dict(torch.load(best, map_location=dev))
-    be = min(log, key=lambda r: r["val_loss"])["epoch"]
     rows = []
-    for split in ("val", "test_easy", "test_medium", "test_hard"):
-        items = eval_items(split, a.K)
-        Ls = np.array([len(it["days"]) for it in items])
-        r = evaluate(model, mk(items, a.eval_bs, False), dev)
-        g_mean = gmacs(model, dev, int(round(Ls.mean())))
-        rows.append([name, a.patch, a.head, a.K, a.lr, a.seed, split, f"{r['aucpr']:.4f}", f"{r['precision']:.4f}",
-                     f"{r['recall']:.4f}", f"{Ls.mean():.1f}", f"{g_mean:.2f}", be])
-        print(split, r, f"history mean {Ls.mean():.1f} days, {g_mean:.1f} GMACs", flush=True)
+    sel = [("", best, min(log, key=lambda r: r["val_loss"])["epoch"])]
+    if best_auc.exists():                 # also the val-AUC-PR checkpoint (selection on val only)
+        sel.append(("_selauc", best_auc, max(log, key=lambda r: r["val_aucpr"])["epoch"]))
+    for suf, ck, be in sel:
+        model.load_state_dict(torch.load(ck, map_location=dev))
+        for split in ("val", "test_easy", "test_medium", "test_hard"):
+            items = eval_items(split, a.K)
+            Ls = np.array([len(it["days"]) for it in items])
+            r = evaluate(model, mk(items, a.eval_bs, False), dev)
+            g_mean = gmacs(model, dev, int(round(Ls.mean())))
+            rows.append([name + suf, a.patch, a.head, a.K, a.lr, a.seed, split, f"{r['aucpr']:.4f}",
+                         f"{r['precision']:.4f}", f"{r['recall']:.4f}", f"{Ls.mean():.1f}", f"{g_mean:.2f}", be])
+            print(name + suf, split, r, f"history mean {Ls.mean():.1f} days, {g_mean:.1f} GMACs", flush=True)
     append_rows(rows, ["name", "patch", "head", "K", "lr", "seed", "split", "aucpr", "precision", "recall",
                        "hist_days", "gmacs", "best_epoch"])
 

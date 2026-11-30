@@ -1,12 +1,7 @@
-% cell shades: red = masking hurts, green = masking helps; dark = |mean change| >= 3% of the
-% full model's metric, light = below (exp.viz.oneway_probe_tables, from exp.mistr.mech_probe)
-\providecommand{\badS}[1]{\cellcolor{red!12}#1}
-\providecommand{\badL}[1]{\cellcolor{red!38}#1}
-\providecommand{\goodS}[1]{\cellcolor{green!15}#1}
-\providecommand{\goodL}[1]{\cellcolor{green!40}#1}
+% exp.viz.oneway_probe_tables, from exp.mistr.mech_probe
 \begin{table}[t]
 \centering
-\caption{\textbf{Which context the trained model relies on}: change in the test metric when a key group is masked out of the \hrtok{} tokens' attention at every block, at test time only, for a model trained with all tokens (mIoU points$\uparrow$ on PASTIS and PLANTEUR, RMSE$\downarrow$ on BioMassters and YieldSAT), mean $\pm$ standard error over three seeds. Red: masking hurts; green: masking helps; dark: a change of at least 3\% of the full model's metric, light: less.}
+\caption{\textbf{Which context the trained model relies on}: change in the test metric when a key group is masked out of the \hrtok{} tokens' attention at every block, at test time only, for a model trained with all tokens (mIoU points$\uparrow$ on PASTIS and PLANTEUR, RMSE$\downarrow$ in t/ha on BioMassters and YieldSAT), mean $\pm$ standard error over three seeds. Pairs $S_c$ \& $S_f$ = $S_cT_\text{sea}$ \& $S_fT_\text{mon}$.}
 \label{tab:oneway-mask}
 \footnotesize
 \setlength{\tabcolsep}{4pt}
@@ -14,14 +9,14 @@
 \toprule
  & \multicolumn{3}{c}{masked out} \\
 \cmidrule(lr){2-4}
- & all & other points' & all but \\
-MiSTR config & \lrtok{} & \hrtok{} & own point \\
+ & all & other & all but \\
+MiSTR config & \lrtok{} & \hrtok{} & own spatial point \\
 \midrule
-PASTIS S16+S8      & \badL{$-$4.4\,{\scriptsize$\pm$0.1}} & \badL{$-$3.7\,{\scriptsize$\pm$0.1}} & \badL{$-$13.9\,{\scriptsize$\pm$0.4}} \\
-PASTIS S8+S4       & \badL{$-$4.9\,{\scriptsize$\pm$0.2}} & \badL{$-$2.1\,{\scriptsize$\pm$0.0}} & \badL{$-$9.5\,{\scriptsize$\pm$1.4}} \\
-PLANTEUR S16+S8    & \badL{$-$1.3\,{\scriptsize$\pm$0.3}} & \badL{$-$2.4\,{\scriptsize$\pm$0.3}} & \badL{$-$9.9\,{\scriptsize$\pm$1.3}} \\
-BioMassters S16+S8 & \badS{+.29\,{\scriptsize$\pm$.04}} & \badS{+.77\,{\scriptsize$\pm$.01}} & \badL{+4.17\,{\scriptsize$\pm$.06}} \\
-YieldSAT S16+S8    & \badL{+.097\,{\scriptsize$\pm$.021}} & \badL{+.052\,{\scriptsize$\pm$.015}} & \badL{+.645\,{\scriptsize$\pm$.177}} \\
+PASTIS $S_{16}$ \& $S_8$      & $-$4.4\,{\scriptsize$\pm$0.1} & $-$3.7\,{\scriptsize$\pm$0.1} & $-$13.9\,{\scriptsize$\pm$0.4} \\
+PASTIS $S_8$ \& $S_4$       & $-$4.9\,{\scriptsize$\pm$0.2} & $-$2.1\,{\scriptsize$\pm$0.0} & $-$9.5\,{\scriptsize$\pm$1.4} \\
+PLANTEUR $S_{16}$ \& $S_8$    & $-$1.3\,{\scriptsize$\pm$0.3} & $-$2.4\,{\scriptsize$\pm$0.3} & $-$9.9\,{\scriptsize$\pm$1.3} \\
+BioMassters $S_{16}$ \& $S_8$ & +.29\,{\scriptsize$\pm$.04} & +.77\,{\scriptsize$\pm$.01} & +4.17\,{\scriptsize$\pm$.06} \\
+YieldSAT $S_{16}$ \& $S_8$    & +.097\,{\scriptsize$\pm$.021} & +.052\,{\scriptsize$\pm$.015} & +.645\,{\scriptsize$\pm$.177} \\
 \bottomrule
 \end{tabular}
 \end{table}

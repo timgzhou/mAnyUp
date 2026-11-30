@@ -1,0 +1,1 @@
+{"run": "gfb_early_s2pre_s0", "k": 12, "n": 1367, "miou": 82.48, "iou_cls": [97.11, 85.62, 64.71], "biou_cls": [56.95, 68.95, 55.76], "flood_iou": 64.71, "flood_biou": 55.76}

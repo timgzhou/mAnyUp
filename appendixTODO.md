@@ -27,6 +27,13 @@ timing); the fetched 1.5 TB stays on aip-gpleiss for now.
     of the tile up to the sample's last input day (cap K), causal attention, prediction after every day, time code =
     day offset; scored on the authors' 3-day samples (last-step label == theirs, checked). p16 mask K16 + K3 control,
     bs 4, 20 ep -> results/wildfire/seq.csv. Eval history mean 11-13 days (cap 16 binds for ~half).
+  - SEQ RESULT 2026-11-21 (test e/m/h): K16 .253/.207/.205 (best ep 18) > K3 .215/.182/.151 (same code) -> history helps
+    +.03-.05, but both < old 3-day p16 mask .278/.233/.227. Seq recipe loses ~.06 at equal history: val AUC-PR peaks
+    early (K3 .192 @ ep6, K16 .187 @ ep10) while val loss keeps falling -> val-loss ckpt picks late, worse epochs.
+  - RECIPE FIX LAUNCHED 2026-11-21: seq_p16_mask_K16_bs4_h3_dstep (--min_hist 3: supervise steps with >= 3 days;
+    --loss step: dice per step), saves + scores both val-loss and val-AUC-PR (_selauc) checkpoints; target > .278/.233/.227.
+  - RECIPE FIX RESULT 2026-11-22: WORSE. val-loss ckpt (ep13) .208/.202/.213, val-AUC ckpt (ep8) .220/.184/.134; val AUC-PR
+    swings .12-.20 epoch to epoch. Per-step dice likely the culprit (empty-target days -> dice punishes any positive).
       T = 8 / 16 from the continuous events) before building anything, else drop the item
 - [ ] If go: GEOID tracking protocol (tiletrack.py: causal attention, cost up to the predicted day), joint pair-entropy
       selector vs a fire-front (burn-mask dilation) selector; AUC-PR on all three test splits vs fixed + U-TAE + OE, GMACs

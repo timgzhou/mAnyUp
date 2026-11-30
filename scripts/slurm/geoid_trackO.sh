@@ -4,7 +4,7 @@
 #SBATCH --gres=gpu:l40s:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=128G
-#SBATCH --exclude=kn001,kn010,kn101,kn153,kn159
+#SBATCH --exclude=kn001,kn007,kn010,kn016,kn018,kn101,kn117,kn153,kn159,kn164
 #SBATCH --output=logs/%x_%j.out
 # Flood tracking round O (2026-11-13): round N + TRAIN-ONLY 4-week gap (gap_days=28: passes within 28 d of the event dropped from training series;
 #   the model sees pass indices, not dates) + no flood-ignore label (near_days=0) + CutMix on every flooded series, 10-40 % of the passes
@@ -30,6 +30,8 @@ set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:?submit from the repo root}"
 source env_setup/env_olmo.sh
 export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$PWD" TQDM_DISABLE=1
+# attn=flex (FlexAttention, 2026-11-22) needs Triton, which the shared venv lacks: install it in this job only
+[[ "$*" == *attn=flex* ]] && env PYTHONNOUSERSITE=1 pip install -q --no-index --no-warn-conflicts triton==3.5.0
 CK=checkpoints/geoidchange
 M="python -W ignore -u -m exp.geoidchange.tiletrack train eval_every=2 classes=3 data=long \
 long_root=data/GEOID-Flood-tileseries-long2/cache T=32 ref_n=0 near_days=0 gap_days=28 min_hist=30 mix_p=1 mix_frac=0.1,0.4 mix_ref=0 \
@@ -38,7 +40,7 @@ case $1 in
   fixed)
     PS=$2; S=$3; N=trkO_fix$PS
     [ -f "$CK/${N}_s$S.pt" ] && { echo "done: $N s$S"; exit 0; }
-    X=""; [ "$PS" = 16 ] && X="attn=chunk max_min=1000 wall=165"   # S16: 32768 tokens -> chunked attention;
+    X=""; [ "$PS" = 16 ] && X="attn=chunk ckpt=1 max_min=1000 wall=165"   # S16: 32768 tokens -> chunked attention;
     $M seed=$S lr_ps=$PS q=0 epochs=20 name=$N save=$CK/${N}_s$S.pt $X ;;          # stop before an epoch overruns
   fixeds)   # strided fixed res: same 32-pass window, every STRIDE-th pass anchored on the event (T / STRIDE passes)
     PS=$2; ST=$3; S=$4; N=trkO_fix${PS}_st$ST
@@ -82,4 +84,17 @@ case $1 in
     X=""; [ "$CP" = 16 ] && X="attn=chunk"
     $M seed=$S lr_ps=$LR crop=$CP q=0.04 q_set=0.01,0.02,0.04,0.08 epochs=28 warmup=14 train_sel=joint sels=joint \
       qs=0.01,0.02,0.03,0.04,0.06,0.08 name=$N save=$CK/${N}_s$S.pt $X ;;
+  arm)     # 2026-11-22 (GEOID-baseline gap): arm NAME LR CROP SEED [k=v ...]; extra k=v override the defaults (later wins).
+           #   CROP 0: fixed res, +8 ep from trkO_fix$LR (q 0), as cont; CROP > 0: warmr defaults (+8 ep from trkO_fix$LR,
+           #   budget range .01-.08). Flags: unet=1 (PixUNet pixel head), cls_w=none (unweighted CE = the paper
+           #   baselines' loss), q/q_set/qs (budget), ckpt=1 + attn=chunk (finer pairs), bs. -> $CK/${NAME}_s$SEED.pt
+    N=$2; LR=$3; CP=$4; S=$5; shift 5; INIT=$CK/trkO_fix${LR}_s$S.pt
+    [ -f "$CK/${N}_s$S.pt" ] && { echo "done: $N s$S"; exit 0; }
+    [ -f "$INIT" ] || [[ "$*" == *init=* ]] || { echo "missing $INIT" >&2; exit 1; }
+    if [ "$CP" = 0 ]; then
+      $M seed=$S lr_ps=$LR q=0 epochs=8 init=$INIT name=$N save=$CK/${N}_s$S.pt "$@"
+    else
+      $M seed=$S lr_ps=$LR crop=$CP q=0.04 q_set=0.01,0.02,0.04,0.08 epochs=8 init=$INIT train_sel=joint sels=joint \
+        qs=0.01,0.02,0.03,0.04,0.06,0.08 attn=chunk name=$N save=$CK/${N}_s$S.pt "$@"
+    fi ;;
 esac
